@@ -25,7 +25,7 @@ jobs:
       - name: Check public source, scripts and offline tests
         run: |
           python3 scripts/check_public_files.py
-          bash -n build.sh pull-image.sh run-repos.sh run-sync.sh entrypoint.sh scripts/*.sh
+          bash -n prepare-files.sh build.sh pull-image.sh run-repos.sh run-sync.sh entrypoint.sh scripts/*.sh
           PYTHONPATH=. python3 -m unittest discover -s tests -v
       - name: Prepare credential-free build context
         run: ./scripts/prepare-build-context.sh "$RUNNER_TEMP/image-context"

@@ -3,6 +3,7 @@
 cache/
 output/
 repositories/
+repos/
 logs/
 backups/
 __pycache__/

@@ -4,16 +4,18 @@ set -Eeuo pipefail
 umask 077
 base=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 profile=''
-config_dir=${VPN_CONFIG_DIR:-"$base/.local"}
-list="$config_dir/repositories.txt"
-repos_root="$base/repositories"
+work_dir=''
+config_dir=''
+list=''
+repos_root=''
 dry_run=false
 usage() {
     cat <<'EOF'
-Usage: ./run-repos.sh --profile cn|jp [--repos-file FILE] [--repos-dir DIRECTORY] [--dry-run]
+Usage: ./run-repos.sh --profile cn|jp [--work-dir ABSOLUTE_PATH] [--repos-file FILE] [--repos-dir DIRECTORY] [--dry-run]
 TXT format: URL [branch] [directory-name], one repository per line.
-Default list: ./.local/repositories.txt (mounted read-only)
-Default checkout root: ./repositories (mounted read-write as /repos)
+With --work-dir: configuration and repo.txt in that directory; checkouts in its repos/.
+Legacy defaults: ./.local/repositories.txt and ./repositories/.
+repo.txt takes precedence over repositories.txt; explicit file/directory flags override defaults.
 Missing checkout: clone; existing clean checkout: pull --ff-only.
 VPN_CONFIG_DIR, SSH_KEY_PATH, KNOWN_HOSTS_PATH, IMAGE_TAG, VPN_DNS, VPN_TIMEOUT and GIT_TIMEOUT
 use the same defaults as run-sync.sh. No existing knowledge library is installed.
@@ -23,27 +25,46 @@ while (($#)); do
     case "$1" in
         --help|-h) usage; exit 0 ;;
         --dry-run) dry_run=true; shift ;;
-        --profile|--repos-file|--repos-dir)
+        --profile|--work-dir|--repos-file|--repos-dir)
             (($# >= 2)) || { printf 'Missing value for %s\n' "$1" >&2; exit 2; }
             case "$1" in
                 --profile) profile=$2 ;;
+                --work-dir) work_dir=$2 ;;
                 --repos-file) list=$2 ;;
                 --repos-dir) repos_root=$2 ;;
             esac
+            if [[ "$1" == --work-dir && -z "$2" ]]; then
+                printf 'Provide a nonempty absolute --work-dir path\n' >&2; exit 2
+            fi
             shift 2 ;;
         *) printf 'Unknown argument: %s\n' "$1" >&2; exit 2 ;;
     esac
 done
 [[ "$profile" == cn || "$profile" == jp ]] || { usage >&2; exit 2; }
-key=${SSH_KEY_PATH:-"$HOME/.ssh/id_ed25519"}
-known_hosts=${KNOWN_HOSTS_PATH:-"$config_dir/known_hosts"}
-for file in "$list" "$config_dir/openvpn-$profile.conf" "$config_dir/vpn.auth" "$key" "$known_hosts"; do
-    [[ -s "$file" ]] || { printf 'Missing file: %s\n' "$file" >&2; exit 1; }
-done
-# Absolute host paths are required for bind mounts. Validate the list offline.
-list=$(python3 -c 'import os,sys; print(os.path.abspath(sys.argv[1]))' "$list")
-repos_root=$(python3 -c 'import os,sys; print(os.path.abspath(sys.argv[1]))' "$repos_root")
-PYTHONPATH="$base" python3 "$base/sync_repos.py" --list "$list" --validate-only
+# Resolve paths once, after parsing; explicit overrides are independent of argument order.
+if [[ -n "$work_dir" ]]; then
+    work_dir=$(PYTHONPATH="$base/scripts" python3 -c 'import sys; from prepare_files import absolute_path; print(absolute_path(sys.argv[1]))' "$work_dir")
+    data_root=$work_dir
+    config_dir=${VPN_CONFIG_DIR:-"$work_dir"}
+else
+    data_root=$base
+    config_dir=${VPN_CONFIG_DIR:-"$base/.local"}
+fi
+abs_path() { python3 -c 'import pathlib,sys; print(pathlib.Path(sys.argv[1]).expanduser().resolve())' "$1"; }
+config_dir=$(abs_path "$config_dir")
+key=$(abs_path "${SSH_KEY_PATH:-"$HOME/.ssh/id_ed25519"}")
+known_hosts=$(abs_path "${KNOWN_HOSTS_PATH:-"$config_dir/known_hosts"}")
+if [[ -z "$list" ]]; then
+    list="$config_dir/repo.txt"
+    [[ -e "$list" || ! -e "$config_dir/repositories.txt" ]] || list="$config_dir/repositories.txt"
+fi
+if [[ -z "$repos_root" ]]; then
+    if [[ -n "$work_dir" ]]; then repos_root="$work_dir/repos"; else repos_root="$base/repositories"; fi
+fi
+list=$(abs_path "$list")
+repos_root=$(abs_path "$repos_root")
+python3 "$base/scripts/prepare_files.py" --check --profile "$profile" \
+    --config-dir "$config_dir" --repos-file "$list" --known-hosts "$known_hosts" --ssh-key "$key"
 name="vpn-git-repos-$profile-$(date -u +%Y%m%dT%H%M%SZ)-$$"
 args=(container run --rm --name "$name" --cap-add NET_ADMIN --cpus 1 --memory 512M
     --volume "$config_dir/openvpn-$profile.conf:/run/secrets/openvpn.conf:ro"
@@ -52,8 +73,8 @@ args=(container run --rm --name "$name" --cap-add NET_ADMIN --cpus 1 --memory 51
     --volume "$known_hosts:/run/secrets/known_hosts:ro"
     --volume "$list:/run/config/repositories.txt:ro"
     --volume "$repos_root:/repos"
-    --volume "$base/cache:/cache"
-    --volume "$base/output:/out"
+    --volume "$data_root/cache:/cache"
+    --volume "$data_root/output:/out"
     --env "VPN_TIMEOUT=${VPN_TIMEOUT:-90}"
     --env "GIT_TIMEOUT=${GIT_TIMEOUT:-1800}"
     --env "VPN_DNS=${VPN_DNS:-}"
@@ -66,5 +87,5 @@ if "$dry_run"; then
     exit 0
 fi
 command -v container >/dev/null || { printf 'Apple Container CLI is missing\n' >&2; exit 1; }
-mkdir -p "$repos_root" "$base/cache" "$base/output"
+mkdir -p "$repos_root" "$data_root/cache" "$data_root/output"
 exec "${args[@]}"

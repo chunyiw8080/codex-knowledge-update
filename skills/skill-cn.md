@@ -71,28 +71,56 @@ container build --help
 
 本流程不隐含创建定时任务、安装宿主机 VPN、推送 Git/镜像，或覆盖已安装的知识库。用户另行要求这些动作时，再按其范围处理。
 
-## 4. 检查依赖并准备私有配置
+## 4. 文件准备：先创建目录，再等待用户放入文件
 
-确认宿主机的 Git、curl、Bash 和 Python 3.9+ 可用，读取项目实际依赖要求。选择原生 `linux/arm64` 镜像，不默认使用 x86 仿真。
+先确认宿主机的 Git、curl、Bash、OpenSSH（`ssh-keygen`）和 Python 3.9+ 可用。镜像使用原生 `linux/arm64`。
 
-真实配置放入项目下被 Git 忽略的 `.local/`，或用户指定的独立目录。先检查现有文件；缺少文件时才从根目录示例复制，不覆盖已经填写的配置。
+**先询问用户：“VPN 配置、凭据和仓库清单要保存在本机哪个目录？请提供绝对路径。”** 已明确给出专用目录时沿用，不重复询问，也不自行猜测。将用户确认的路径赋给 `WORK_DIR`；下文所有命令使用同一个值。项目源码目录与私有工作目录分开，可以使用项目中已忽略的 `.local/`。
 
-| 配置 | 内容 |
+取得路径后，先执行：
+
+```bash
+./prepare-files.sh --work-dir "$WORK_DIR"
+```
+
+脚本创建工作目录及其 `repos/`，新目录权限为 `0700`；已有文件不被覆盖，也不复制示例凭据。`repos/` 是仓库保存位置，配置放在其上一级：
+
+```text
+用户指定的目录/
+├── repos/
+├── repo.txt
+├── openvpn-cn.conf       # 选 cn 时需要
+├── openvpn-jp.conf       # 选 jp 时需要，另一份可省略
+├── vpn.auth
+└── known_hosts
+```
+
+**创建完成后，把实际绝对路径及以下清单交给用户，明确请用户放好文件后回复。此时等待，不拉取或构建镜像，不启动 VPN 或同步容器。不要将空文件、示例文件或时间流逝当成用户已准备完成。**
+
+| 文件 | 用户需要准备的内容 |
 | --- | --- |
-| `repositories.txt` | 仓库 URL，可选分支和目录名 |
-| `openvpn-cn.conf` / `openvpn-jp.conf` | 实际使用的 OpenVPN 配置 |
+| `repo.txt` | 实际仓库 URL，可选分支和目录名，一行一个仓库 |
+| `openvpn-cn.conf` 或 `openvpn-jp.conf` | 本次选择的完整 OpenVPN 配置；外部证书/私钥引用需内嵌，或先适配挂载 |
 | `vpn.auth` | 两行：VPN 用户名、VPN 密码 |
-| `known_hosts` | 已通过可信来源核实的 Git 服务器公共主机密钥 |
+| `known_hosts` | 通过可信来源核实的 Git 服务器公共主机密钥，可复用已核实的现有记录 |
 
-配置目录权限使用 `0700`，含凭据文件使用 `0600`。SSH 私钥通过 `SSH_KEY_PATH` 指定，未指定时检查项目默认的 `$HOME/.ssh/id_ed25519` 是否适用于目标仓库。
+让用户把文件保存在本机，不要求在聊天中粘贴凭据。SSH 私钥保留在原有位置，通过 `SSH_KEY_PATH` 指定；未指定时检查 `$HOME/.ssh/id_ed25519`。不要为凑齐文件生成新的身份密钥或要求复制私钥到工作目录。
 
-不要打印 VPN 密码、私钥、内嵌证书内容或带凭据的 URL；不要将这些材料写入 Dockerfile、构建参数、公开示例、提交或镜像层。保留项目的只读凭据挂载和白名单构建上下文。
+用户回复准备完成后，检查所选文件并将含凭据文件权限设为 `0600`，不打印内容，然后执行离线校验：
 
-根目录文件只是示例。存在 `YOUR_…`、`REPLACE_WITH_…` 等占位符时，不尝试实际连接。不要猜测缺失的服务器、密码、DNS 或仓库权限。
+```bash
+./prepare-files.sh --work-dir "$WORK_DIR" --check --profile cn
+```
 
-从用户提供的可信记录、已核实的现有 `known_hosts` 或管理员处获取服务器主机密钥。`ssh-keyscan` 本身不完成身份核验，不能把未经核实的扫描结果直接当作信任依据；不关闭 `StrictHostKeyChecking`。
+将 `cn` 换成用户选择的配置。缺失或不合格时，给出待补齐项目并继续等待用户；校验通过后才进入镜像选择和运行阶段。检查通过只证明本机文件可用，VPN、SSH 权限及远端访问仍需运行验证。
 
-当前脚本使用无口令 SSH 私钥；若实际密钥需要交互口令，先确认可用的 SSH agent 方案及是否需要适配脚本，不移除私钥口令。需要每次手动批准或输入验证码的 VPN，不应宣称能够无人值守运行。
+兼容已有部署：脚本优先读取 `repo.txt`，缺少时接受 `repositories.txt`；未传 `--work-dir` 时保留 `.local/` 配置和项目下 `repositories/` 的旧默认值。不为迁移而改名、移动或覆盖已有配置。
+
+不要打印 VPN 密码、私钥、内嵌证书内容或带凭据的 URL；不要将这些材料写入 Dockerfile、构建参数、公开示例、提交或镜像层。保留只读凭据挂载和白名单构建上下文。存在 `YOUR_…`、`REPLACE_WITH_…` 等占位符时，不尝试连接，不猜测缺失信息。
+
+从用户提供的可信记录、已核实的现有 `known_hosts` 或管理员处取得主机密钥。`ssh-keyscan` 本身不完成身份核验，不把未经核实的扫描结果直接当作信任依据，不关闭 `StrictHostKeyChecking`。
+
+当前脚本使用无口令 SSH 私钥；若密钥需要交互口令，先确认 SSH agent 方案及所需适配，不移除口令。每次需要批准或验证码的 VPN，不能宣称可以无人值守运行。
 
 ## 5. 校验 TXT 和本机目标目录
 
@@ -106,14 +134,14 @@ https://git.example.com/team/build-tools main tools
 
 省略分支时查询远端默认分支，不猜测 `main` 或 `master`。HTTPS URL 会转换为对应的 SSH URL；确认 SSH 身份有读取权限，且所选 VPN 能到达目标 Git 服务器。
 
-本机目标目录由 `--repos-dir` 指定，默认是项目下的 `repositories/`。每个清单条目的目录名必须唯一，不能通过 `..` 或符号链接指向挂载根目录之外。
+本机目标目录默认是 `$WORK_DIR/repos/`，可用 `--repos-dir` 显式覆盖。每个清单条目的目录名必须唯一，不能通过 `..` 或符号链接指向挂载根目录之外。
 
 已有目录必须是对应仓库的普通 Git 工作区；检查 origin、分支、本地改动和同步锁。保留用户文件，不把目录清空以便重新克隆，不执行自动 stash、`reset --hard`、`git clean` 或自动合并分叉历史。当前实现不支持 `.git` 为文件的 linked worktree。
 
 仅做文件和参数预览时，运行：
 
 ```bash
-./run-repos.sh --profile cn --dry-run
+./run-repos.sh --work-dir "$WORK_DIR" --profile cn --dry-run
 ```
 
 将 `cn` 替换为用户实际选择的别名。需要时同时传入 `--repos-file`、`--repos-dir`；配置位于外部目录时设置绝对路径 `VPN_CONFIG_DIR`。
@@ -127,7 +155,7 @@ https://git.example.com/team/build-tools main tools
 ```bash
 ./pull-image.sh latest
 IMAGE_TAG=ghcr.io/chunyiw8080/codex-knowledge-update:latest \
-  ./run-repos.sh --profile cn
+  ./run-repos.sh --work-dir "$WORK_DIR" --profile cn
 ```
 
 拉取命令本身不启动容器或连接 VPN；第二条才执行同步。将 `cn` 替换为用户选择的配置。可把 `latest` 替换为 CI 摘要中提供的 8 位 tag；tag 是镜像实际 SHA-256 摘要去掉 `sha256:` 后的前 8 位，不是 Git 提交号。需要严格固定内容时，使用完整的 `镜像名@sha256:…` 引用并设置同一个 `IMAGE_TAG`。
@@ -158,7 +186,7 @@ ip tuntap del dev tun-check mode tun
 使用项目入口，不另写一套绕开其检查的 Git 更新流程：
 
 ```bash
-./run-repos.sh --profile cn
+./run-repos.sh --work-dir "$WORK_DIR" --profile cn
 ```
 
 使用预构建镜像时设置对应 `IMAGE_TAG`。可按需要设置 `VPN_DNS`、`VPN_TIMEOUT`、`GIT_TIMEOUT`。当前默认 VPN 初始化限时为 90 秒，每次 Git 操作限时为 1800 秒；以所用版本的脚本为准。
@@ -177,7 +205,7 @@ OpenVPN 进程存在、VPN 端口可达或网页返回登录跳转，都不能�
 
 ## 8. 验收、清理和交付
 
-检查 `output/repos/latest.json` 的整体状态和每项 `cloned`、`updated`、`unchanged`、`failed`。核对每个实际工作区的分支、HEAD 和本地改动状态；首次部署应验证首次克隆及后续更新这两条路径。
+检查 `$WORK_DIR/output/repos/latest.json` 的整体状态和每项 `cloned`、`updated`、`unchanged`、`failed`。核对每个实际工作区的分支、HEAD 和本地改动状态；首次部署应验证首次克隆及后续更新这两条路径。
 
 确认本次临时同步容器已清理、VPN 不再运行。只恢复本次改变的服务状态；如果本次启动了原本停止的 BuildKit，确认没有其他构建使用它后才停止，不影响其他任务。
 
@@ -188,7 +216,7 @@ OpenVPN 进程存在、VPN 端口可达或网页返回登录跳转，都不能�
 - 每个仓库的结果、分支和提交；失败项的证据与下一步条件。
 - 构建或镜像拉取、TUN、VPN、Git、宿主机持久化分别是否实测，不能把“构建或拉取成功”表述为“同步成功”。
 
-如用户选择单仓库文件快照，而非完整 Git 工作区，改用项目支持的 `run-sync.sh --profile … --repo-url … --branch …`；预构建方式同样设置 `IMAGE_TAG`。验证 `output/latest/manifest.json` 及文件哈希。快照没有 `.git`，不能直接 `git pull`。
+如用户选择单仓库文件快照，而非完整 Git 工作区，改用项目支持的 `run-sync.sh --profile … --repo-url … --branch …`；预构建方式同样设置 `IMAGE_TAG`。同时传入 `--work-dir "$WORK_DIR"`，验证 `$WORK_DIR/output/latest/manifest.json` 及文件哈希。快照没有 `.git`，不能直接 `git pull`。
 
 下载仓库不等于完成知识库安装。只有用户明确要求安装时，才按目标知识库的目录、索引、版本记录、备份和校验流程处理；不自行运行上游 `setup.sh`。
 

@@ -71,28 +71,56 @@ Honor existing boundaries:
 
 This workflow does not implicitly authorize creating schedules, installing a host VPN, pushing Git or images, or overwriting an installed knowledge base. Handle those separately if the user requests them.
 
-## 4. Check dependencies and prepare private configuration
+## 4. Prepare files: create the workspace, then wait for the user
 
-Verify host Git, curl, Bash, and Python 3.9+, consulting the project's actual requirements. Select native `linux/arm64` images rather than defaulting to x86 emulation.
+First verify host Git, curl, Bash, OpenSSH (`ssh-keygen`), and Python 3.9+. Use native `linux/arm64` images.
 
-Store real configuration in the Git-ignored `.local/` directory or another user-selected private directory. Inspect existing files first; copy root examples only when a file is missing, without overwriting completed configuration.
+**Ask first: “Which local directory should hold the VPN configuration, credentials, and repository list? Please provide an absolute path.”** Reuse a dedicated location already specified; do not ask again or guess one. Set `WORK_DIR` to the confirmed path and use that same value in subsequent commands. Keep private workspace data separate from public source files; the checkout's ignored `.local/` is also suitable.
 
-| Configuration | Contents |
+After receiving the path, run:
+
+```bash
+./prepare-files.sh --work-dir "$WORK_DIR"
+```
+
+This creates the workspace and its `repos/` directory, using mode `0700` for new directories. It preserves existing files and does not copy example credentials. Checkouts belong in `repos/`; configuration belongs in its parent:
+
+```text
+user-selected-directory/
+├── repos/
+├── repo.txt
+├── openvpn-cn.conf       # required when choosing cn
+├── openvpn-jp.conf       # required when choosing jp; the other profile is optional
+├── vpn.auth
+└── known_hosts
+```
+
+**Then show the actual absolute path and the checklist below. Ask the user to place the files there and reply when ready. Wait at this handoff; do not pull or build an image, start VPN, or launch the synchronization container. Empty files, examples, and elapsed time do not establish readiness.**
+
+| File | What the user supplies |
 | --- | --- |
-| `repositories.txt` | Repository URLs, with optional branches and directory names |
-| `openvpn-cn.conf` / `openvpn-jp.conf` | Actual OpenVPN profiles |
+| `repo.txt` | Actual repository URLs, optionally branches and directory names, one repository per line |
+| `openvpn-cn.conf` or `openvpn-jp.conf` | Complete selected OpenVPN profile; inline external certificate/key references or adapt mounts first |
 | `vpn.auth` | Two lines: VPN username, then password |
-| `known_hosts` | Git server public host keys verified through trusted sources |
+| `known_hosts` | Git server public host keys verified through trusted sources; existing verified records may be reused |
 
-Use mode `0700` for the configuration directory and `0600` for credential-bearing files. Select the SSH private key with `SSH_KEY_PATH`; otherwise check that the default `$HOME/.ssh/id_ed25519` is appropriate for the repositories.
+Ask the user to save credentials locally, without pasting them into chat. Keep the SSH private key in its existing location and select it using `SSH_KEY_PATH`; the default is `$HOME/.ssh/id_ed25519`. Do not create another identity key or request a private-key copy just to complete this directory.
 
-Do not print VPN passwords, private keys, inline certificate contents, or credential-bearing URLs. Do not place them in Dockerfiles, build arguments, public examples, commits, or image layers. Preserve read-only secret mounts and the allowlisted build context.
+Once the user reports readiness, inspect the selected files, set credential-bearing files to mode `0600` without printing their contents, and run the offline check:
 
-Root files are examples. If `YOUR_...`, `REPLACE_WITH_...`, or other placeholders remain, do not attempt real connections. Do not guess missing servers, passwords, DNS addresses, or repository permissions.
+```bash
+./prepare-files.sh --work-dir "$WORK_DIR" --check --profile cn
+```
 
-Obtain server host keys from trusted user-supplied records, verified existing `known_hosts`, or administrators. `ssh-keyscan` alone does not authenticate a server; do not trust unverified scan output automatically or disable `StrictHostKeyChecking`.
+Replace `cn` with the selected alias. If inputs are missing or unsuitable, report the remaining items and wait for the user. Continue to image selection and execution only after this check passes. Passing establishes local file readiness; VPN, SSH authorization, and remote access still require runtime verification.
 
-Current scripts use an unencrypted SSH private key. If the real key requires a passphrase, establish a usable SSH agent approach and any required script adaptation; do not remove the key's passphrase. Do not claim unattended operation for a VPN that requires manual approval or a fresh interactive verification code each time.
+Existing deployments remain supported: `repo.txt` takes precedence, with `repositories.txt` accepted as a fallback. Without `--work-dir`, configuration still defaults to `.local/` and checkouts to the project's `repositories/`. Do not rename, move, or overwrite existing configuration just to migrate.
+
+Do not print VPN passwords, private keys, inline certificates, or credential-bearing URLs. Do not place them in Dockerfiles, build arguments, public examples, commits, or image layers. Preserve read-only secret mounts and the allowlisted build context. Do not connect with `YOUR_...` or `REPLACE_WITH_...` placeholders or guess missing information.
+
+Obtain host keys from trusted user records, verified existing `known_hosts`, or administrators. `ssh-keyscan` alone does not authenticate a server; do not automatically trust unverified scan output or disable `StrictHostKeyChecking`.
+
+Current scripts use an unencrypted SSH private key. For a passphrase-protected key, establish a usable SSH agent approach and required adaptation; do not remove its passphrase. A VPN requiring fresh manual approval or verification codes cannot be claimed to run unattended.
 
 ## 5. Validate the TXT list and host destinations
 
@@ -106,14 +134,14 @@ https://git.example.com/team/build-tools main tools
 
 If a branch is omitted, discover the remote default branch rather than guessing `main` or `master`. HTTPS URLs are converted to SSH. Verify that the SSH identity can read each repository and the selected VPN can reach its Git server.
 
-`--repos-dir` selects the host checkout root, defaulting to `repositories/` under the project. Destination names must be unique and must not escape the mounted root through `..` or symlinks.
+The host checkout root defaults to `$WORK_DIR/repos/`; override it explicitly with `--repos-dir` when needed. Destination names must be unique and must not escape the mounted root through `..` or symlinks.
 
 Existing destinations must be regular Git checkouts of the corresponding repositories. Check origin, branch, local changes, and synchronization locks. Preserve user files. Do not clear a directory to clone again, automatically stash, run `reset --hard` or `git clean`, or merge divergent histories. Linked worktrees with a `.git` file are currently unsupported.
 
 For an input and command preview only:
 
 ```bash
-./run-repos.sh --profile cn --dry-run
+./run-repos.sh --work-dir "$WORK_DIR" --profile cn --dry-run
 ```
 
 Replace `cn` with the chosen alias. Supply `--repos-file` and `--repos-dir` when needed; set an absolute `VPN_CONFIG_DIR` for external configuration.
@@ -127,7 +155,7 @@ Offer both methods and preserve the user's preference. When a compatible prebuil
 ```bash
 ./pull-image.sh latest
 IMAGE_TAG=ghcr.io/chunyiw8080/codex-knowledge-update:latest \
-  ./run-repos.sh --profile cn
+  ./run-repos.sh --work-dir "$WORK_DIR" --profile cn
 ```
 
 The pull command does not start a container or connect VPN; the second command performs synchronization. Replace `cn` with the chosen profile. Replace `latest` with an 8-character tag from the CI summary when needed. This tag is the first eight hexadecimal characters of the actual image SHA-256 digest after removing `sha256:`, not a Git commit identifier. For exact content pinning, use a full `image@sha256:...` reference and set the same `IMAGE_TAG`.
@@ -158,7 +186,7 @@ Confirm that connection is authorized and the current network permits the select
 Use the project entrypoint rather than a separate Git update flow that bypasses its checks:
 
 ```bash
-./run-repos.sh --profile cn
+./run-repos.sh --work-dir "$WORK_DIR" --profile cn
 ```
 
 Set `IMAGE_TAG` for the prebuilt method. Other supported settings include `VPN_DNS`, `VPN_TIMEOUT`, and `GIT_TIMEOUT`. Current defaults are 90 seconds for VPN initialization and 1800 seconds per Git operation; inspect the actual script version.
@@ -177,7 +205,7 @@ Preserve local changes when one repository fails and continue the remaining list
 
 ## 8. Verify, clean up, and report
 
-Inspect overall and per-repository `cloned`, `updated`, `unchanged`, or `failed` states in `output/repos/latest.json`. Verify actual branches, HEAD values, and local changes. For a fresh deployment, test both the initial clone and subsequent update paths.
+Inspect overall and per-repository `cloned`, `updated`, `unchanged`, or `failed` states in `$WORK_DIR/output/repos/latest.json`. Verify actual branches, HEAD values, and local changes. For a fresh deployment, test both the initial clone and subsequent update paths.
 
 Confirm that this run's temporary containers are removed and its VPN is stopped. Restore only service state changed by this task. If the task started a previously stopped BuildKit instance, stop it only after confirming no other build is using it. Do not disrupt other tasks.
 
@@ -188,7 +216,7 @@ Report:
 - Each repository's result, branch, and commit; evidence and next prerequisites for failures.
 - Whether build or image pull, TUN, VPN, Git, and host persistence were actually tested. Do not equate a successful build or pull with successful synchronization.
 
-If the user wants a file snapshot without `.git`, use `run-sync.sh --profile ... --repo-url ... --branch ...` instead, setting `IMAGE_TAG` when using a prebuilt image. Verify `output/latest/manifest.json` and file hashes. A snapshot has no `.git` and cannot be updated directly with `git pull`.
+If the user wants a file snapshot without `.git`, use `run-sync.sh --profile ... --repo-url ... --branch ...` instead, setting `IMAGE_TAG` when using a prebuilt image. Also pass `--work-dir "$WORK_DIR"` and verify `$WORK_DIR/output/latest/manifest.json` and file hashes. A snapshot has no `.git` and cannot be updated directly with `git pull`.
 
 Downloading repositories is separate from installing a knowledge base. Install only when explicitly requested, using the destination's directory, index, version records, backup, and validation procedure. Do not run an upstream `setup.sh` on your own.
 

@@ -20,7 +20,7 @@ trap 'rm -rf -- "$context"' EXIT
 mkdir -p "$base/logs"
 "$base/scripts/prepare-build-context.sh" "$context"
 PYTHONPATH="$base" python3 -m unittest discover -s "$base/tests" -v
-bash -n "$base/entrypoint.sh" "$base/run-sync.sh" "$base/run-repos.sh" "$base/pull-image.sh" "$base/build.sh" "$base"/scripts/*.sh
+bash -n "$base/prepare-files.sh" "$base/entrypoint.sh" "$base/run-sync.sh" "$base/run-repos.sh" "$base/pull-image.sh" "$base/build.sh" "$base"/scripts/*.sh
 log_file="$base/logs/build-$(date -u +%Y%m%dT%H%M%SZ).log"
 printf 'Building %s for linux/arm64; no VPN container will be started.\n' "$image"
 container build --platform linux/arm64 --progress plain \
