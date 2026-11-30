@@ -40,7 +40,37 @@ chmod 600 .local/*
 
 脚本默认使用 `$HOME/.ssh/id_ed25519`，通过只读挂载注入容器。私钥不会复制到项目目录或镜像；可用 `SSH_KEY_PATH=/绝对路径/私钥` 选择其他密钥。
 
-配置完成后构建镜像：
+## 选择镜像来源
+
+### 方式 A：直接拉取 CI 镜像，无需本地构建
+
+镜像：`ghcr.io/chunyiw8080/codex-knowledge-update`，平台为 `linux/arm64`。
+
+```bash
+./pull-image.sh latest
+IMAGE_TAG=ghcr.io/chunyiw8080/codex-knowledge-update:latest \
+  ./run-repos.sh --profile cn
+```
+
+第一条只拉取镜像，不启动容器或 VPN；第二条执行同步。本方式不需要本机 BuildKit。
+
+`latest` 是可变别名。固定版本时，从 [Actions 构建摘要](https://github.com/chunyiw8080/codex-knowledge-update/actions) 获取 8 位 tag，并在拉取和运行时使用同一个版本：
+
+```bash
+# 将 latest 换成 Actions 摘要提供的 8 位 tag。
+VERSION=latest
+./pull-image.sh "$VERSION"
+IMAGE_TAG="ghcr.io/chunyiw8080/codex-knowledge-update:$VERSION" \
+  ./run-repos.sh --profile cn
+```
+
+Tag 为**镜像实际 SHA-256 摘要去掉 `sha256:` 后的前 8 位**，不是 Git commit 的前 8 位。需要完整内容固定时，可使用 `./pull-image.sh sha256:完整64位摘要`，并设置 `IMAGE_TAG=ghcr.io/chunyiw8080/codex-knowledge-update@sha256:完整64位摘要`。
+
+GHCR 首次创建的包默认私有。包所有者需在 [Package settings](https://github.com/users/chunyiw8080/packages/container/codex-knowledge-update/settings) 中将可见性设为 Public，其他用户才能匿名拉取。私有包则需要另行授权 registry 登录；Git 仓库的 SSH 私钥不等同于 GHCR 登录凭据。
+
+### 方式 B：保留本地构建
+
+希望自行构建或修改镜像内代码时：
 
 ```bash
 ./build.sh
@@ -48,7 +78,7 @@ chmod 600 .local/*
 
 构建使用临时白名单上下文，仅传入 Dockerfile、程序和离线测试。公开 CA bundle 在构建时经 HTTPS 获取，Debian 软件源也使用 HTTPS。构建不会连接 VPN 或私有 Git 仓库。
 
-先预览启动命令，再执行同步：
+本地构建完成后，先预览启动命令，再执行同步：
 
 ```bash
 ./run-repos.sh --profile cn --dry-run
@@ -128,13 +158,33 @@ VPN 推送的 DNS 由容器内脚本处理，仅影响该 Linux 容器。如果 
 
 ```bash
 PYTHONPATH=. python3 -m unittest discover -s tests -v
-bash -n build.sh run-repos.sh run-sync.sh entrypoint.sh
+bash -n build.sh pull-image.sh run-repos.sh run-sync.sh entrypoint.sh scripts/*.sh
 python3 scripts/check_public_files.py
 ```
 
 离线测试使用临时本地 Git 仓库验证克隆、快进更新、保留本地改动、拒绝历史分叉、列表校验和失败后继续等行为，不访问 VPN 或真实 Git 服务。
 
 `.gitignore` 排除 `.local/`、真实主机密钥、仓库工作区、缓存、日志、镜像包和本机测试报告。Docker 构建采用独立白名单，与 Git 忽略规则分开控制。
+
+## GitHub Actions / CI/CD
+
+编排文件：`.github/workflows/build-image.yml`。
+
+- Pull request：公开文件检查、Shell 检查、离线测试、原生 ARM64 镜像构建，以及无网络的入口帮助测试；不发布镜像。
+- `main` 推送或手动运行：上述检查通过后，使用仓库内置的 `GITHUB_TOKEN` 发布 GHCR；无需配置 VPN 或 SSH Secrets。
+- 镜像先按实际摘要推送，通过入口测试后生成 SHA-256 前 8 位 tag 和 `latest`，并验证这两个 tag 的摘要与原镜像一致。
+- CI 构建和本机构建复用 `scripts/prepare-build-context.sh`，只传入明确列出的程序、离线测试与公开 CA bundle，不传入私有配置和文档仓库。
+
+GitHub Actions 运行在原生 `ubuntu-24.04-arm`，构建目标仅为 Apple Silicon 使用的 `linux/arm64`。发布仅在 `main` 执行，发布任务拥有 `packages: write` 权限；PR 的验证任务只有代码读取权限。
+
+首次发布后如无法匿名下载，检查 GHCR 包可见性和组织策略，不需要重新构建镜像来改变可见性。
+
+## 中英文 Agent Skill
+
+- [中文操作技能](skills/skill-cn.md)
+- [English agent skill](skills/skill-en.md)
+
+两个版本都从 macOS 版本、硬件架构和 Apple Container 安装检查开始，覆盖预构建镜像与本地构建两种方式。支持自动发现 `SKILL.md` 的 Agent，可选择一个语言版本放入其技能目录并重命名为 `SKILL.md`；也可直接让任何具备本机 CLI 能力的 Agent 阅读对应文件。
 
 ## 用于定时任务
 

@@ -17,27 +17,10 @@ done
 # Allowlist a fresh build context. Existing VPN profiles/auth files never enter it.
 context=$(mktemp -d "${TMPDIR:-/tmp}/vpn-git-sync-context.XXXXXXXX")
 trap 'rm -rf -- "$context"' EXIT
-mkdir -p "$context/tests" "$base/logs"
-for file in Dockerfile .dockerignore entrypoint.sh vpn_helpers.py dns-hook.py sync_repos.py; do
-    cp "$base/$file" "$context/$file"
-done
-cp "$base"/tests/test_*.py "$context/tests/"
-# Bootstrap apt HTTPS with a public Mozilla CA bundle, not host credentials.
-curl --proto '=https' --tlsv1.2 --fail --location --retry 2 \
-    --connect-timeout 15 --max-time 120 \
-    https://curl.se/ca/cacert.pem -o "$context/bootstrap-ca.pem"
-python3 - "$context/bootstrap-ca.pem" <<'PY'
-from pathlib import Path
-import hashlib
-import sys
-p = Path(sys.argv[1])
-data = p.read_bytes()
-if b'-----BEGIN CERTIFICATE-----' not in data or b'PRIVATE KEY' in data:
-    raise SystemExit('Invalid public CA bootstrap bundle')
-print('Public CA bundle SHA256:', hashlib.sha256(data).hexdigest())
-PY
+mkdir -p "$base/logs"
+"$base/scripts/prepare-build-context.sh" "$context"
 PYTHONPATH="$base" python3 -m unittest discover -s "$base/tests" -v
-bash -n "$base/entrypoint.sh" "$base/run-sync.sh" "$base/run-repos.sh" "$base/build.sh"
+bash -n "$base/entrypoint.sh" "$base/run-sync.sh" "$base/run-repos.sh" "$base/pull-image.sh" "$base/build.sh" "$base"/scripts/*.sh
 log_file="$base/logs/build-$(date -u +%Y%m%dT%H%M%SZ).log"
 printf 'Building %s for linux/arm64; no VPN container will be started.\n' "$image"
 container build --platform linux/arm64 --progress plain \

@@ -3,7 +3,7 @@ FROM debian:trixie-slim
 LABEL org.opencontainers.image.title="vpn-git-sync" \
       org.opencontainers.image.description="One-shot OpenVPN and Git document synchronization"
 
-# bootstrap-ca.pem is a public Mozilla CA bundle downloaded over HTTPS by build.sh.
+# bootstrap-ca.pem is prepared over HTTPS by scripts/prepare-build-context.sh.
 # It lets apt use HTTPS before Debian's ca-certificates package is installed.
 COPY --chmod=0644 bootstrap-ca.pem /etc/ssl/certs/ca-certificates.crt
 RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources \
