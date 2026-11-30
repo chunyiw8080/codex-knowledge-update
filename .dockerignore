@@ -1,0 +1,9 @@
+**
+!Dockerfile
+!bootstrap-ca.pem
+!entrypoint.sh
+!vpn_helpers.py
+!dns-hook.py
+!sync_repos.py
+!tests/
+!tests/test_*.py

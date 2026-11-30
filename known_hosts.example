@@ -1,0 +1,3 @@
+# Copy to .local/known_hosts and add your VERIFIED Git server public host keys.
+# Obtain the keys and fingerprints through a trusted channel.
+# This example intentionally contains no actual server host key.

@@ -1,0 +1,31 @@
+# Private runtime configuration and generated data
+.local/
+cache/
+output/
+repositories/
+logs/
+backups/
+__pycache__/
+*.py[cod]
+.DS_Store
+*.tar
+*.tar.gz
+*.zip
+bootstrap-ca.pem
+BUILD-REPORT.md
+build-verification.json
+image-inspect.json
+SHA256SUMS
+skill-update.sh
+known_hosts
+gitlab_known_hosts
+
+# Block credentials by default; only the root placeholders are public examples.
+*.conf
+*.ovpn
+*.auth
+*.key
+*.pem
+!/openvpn-cn.conf
+!/openvpn-jp.conf
+!/vpn.auth

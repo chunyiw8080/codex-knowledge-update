@@ -1,0 +1,5 @@
+# EXAMPLE ONLY. Copy this file to .local/repositories.txt and edit that copy.
+# Format: URL [branch] [directory-name]
+# Omit the branch to use the remote default branch.
+https://git.example.com/team/knowledge-base
+https://git.example.com/team/build-tools
