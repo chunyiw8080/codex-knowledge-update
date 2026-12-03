@@ -12,6 +12,7 @@ dry_run=false
 usage() {
     cat <<'EOF'
 Usage: ./run-sync.sh --profile cn|jp --repo-url URL [--branch main] [--work-dir ABSOLUTE_PATH] [--dry-run]
+  Real launches check VPN TCP reachability first.
   --dry-run validates inputs and prints the command without starting a container.
 Optional environment:
   IMAGE_TAG        default codex-knowledge-update:debian13
@@ -54,8 +55,18 @@ abs_path() { python3 -c 'import pathlib,sys; print(pathlib.Path(sys.argv[1]).exp
 config_dir=$(abs_path "$config_dir")
 key=$(abs_path "${SSH_KEY_PATH:-"$HOME/.ssh/id_ed25519"}")
 known_hosts=$(abs_path "${KNOWN_HOSTS_PATH:-"$config_dir/known_hosts"}")
-python3 "$base/scripts/prepare_files.py" --check --profile "$profile" \
-    --config-dir "$config_dir" --snapshot-url "$repo_url" --known-hosts "$known_hosts" --ssh-key "$key"
+preflight=(--check)
+if ! "$dry_run"; then
+    preflight+=(--check-network --network-timeout "${VPN_PREFLIGHT_TIMEOUT:-30}")
+fi
+if python3 "$base/scripts/prepare_files.py" "${preflight[@]}" --profile "$profile" \
+    --config-dir "$config_dir" --snapshot-url "$repo_url" --known-hosts "$known_hosts" --ssh-key "$key"; then
+    :
+else
+    status=$?
+    printf '[SYNC_ABORTED] Preflight failed (exit %s). Container not created; VPN and Git were not started.\n' "$status" >&2
+    exit "$status"
+fi
 image=${IMAGE_TAG:-codex-knowledge-update:debian13}
 name="vpn-git-sync-$profile-$(date -u +%Y%m%dT%H%M%SZ)-$$"
 args=(container run --rm --name "$name" --cap-add NET_ADMIN --cpus 1 --memory 512M
@@ -78,4 +89,4 @@ fi
 command -v container >/dev/null || { printf 'Apple Container CLI is missing\n' >&2; exit 1; }
 mkdir -p "$data_root/cache" "$data_root/output"
 chmod 0700 "$data_root/cache" "$data_root/output"
-exec "${args[@]}"
+exec "$base/scripts/run-container.sh" container "$data_root/cache" "${args[@]}"

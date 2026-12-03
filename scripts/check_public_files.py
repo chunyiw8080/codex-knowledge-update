@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
 PUBLIC_FILES = {
-    'prepare-files.sh', 'scripts/prepare_files.py', 'tests/test_prepare_files.py',
+    'prepare-files.sh', 'scripts/prepare_files.py', 'scripts/vpn_preflight.py', 'scripts/run-container.sh', 'tests/test_container_cleanup.py', 'tests/test_vpn_preflight.py', 'tests/test_prepare_files.py',
     '.gitignore', '.dockerignore', 'Dockerfile', 'README.md', 'build.sh',
     'entrypoint.sh', 'run-repos.sh', 'run-sync.sh', 'sync_repos.py',
     'vpn_helpers.py', 'dns-hook.py', 'repositories.txt', 'openvpn-cn.conf',

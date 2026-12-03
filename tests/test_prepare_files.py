@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import shlex
+import socket
 import stat
 import subprocess
 import tempfile
@@ -26,6 +27,7 @@ class FilePreparationTests(unittest.TestCase):
         self.env = dict(os.environ)
         for key in ('VPN_CONFIG_DIR', 'KNOWN_HOSTS_PATH', 'SSH_KEY_PATH', 'IMAGE_TAG'):
             self.env.pop(key, None)
+        self.env['VPN_PREFLIGHT_TIMEOUT']='0.5'
         self.env.update(PATH=str(bin_dir)+os.pathsep+os.environ['PATH'],
                         SSH_KEY_PATH=str(self.key), CONTAINER_TEST_MARKER=str(self.marker))
 
@@ -89,6 +91,8 @@ class FilePreparationTests(unittest.TestCase):
                 result = self.run_script(script, '--work-dir', self.workspace, '--profile', 'cn', '--dry-run', *extra)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 command = shlex.split(result.stdout.splitlines()[-1])
+                self.assertEqual(command[0:2], ['container', 'run'])
+                self.assertIn('NET_ADMIN', command)
                 for mount in [str(self.workspace/'cache')+':/cache', str(self.workspace/'output')+':/out',
                               str(self.workspace/'vpn.auth')+':/run/secrets/vpn.auth:ro']:
                     self.assertIn(mount, command)
@@ -115,6 +119,33 @@ class FilePreparationTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn(str(target)+':/repos', shlex.split(result.stdout.splitlines()[-1]))
         self.assertFalse(target.exists())
+
+    def test_unreachable_vpn_is_rejected_before_either_launcher_runs(self):
+        self.inputs()
+        with socket.socket() as reserved:
+            reserved.bind(('127.0.0.1',0))
+            port=reserved.getsockname()[1]
+            (self.workspace/'openvpn-cn.conf').write_text('proto tcp-client\nremote 127.0.0.1 '+str(port)+'\n')
+            for script,extra in [('run-repos.sh',[]),('run-sync.sh',['--repo-url','https://git.internal.test/team/docs'])]:
+                result=self.run_script(script,'--work-dir',self.workspace,'--profile','cn',*extra)
+                self.assertEqual(result.returncode,1,result.stdout+result.stderr)
+                self.assertIn('no configured TCP endpoint is reachable',result.stderr)
+                self.assertIn('[SYNC_ABORTED]',result.stderr)
+                self.assertIn('Container not created',result.stderr)
+                self.assertFalse(self.marker.exists())
+                self.assertFalse((self.workspace/'cache').exists())
+
+    def test_reachable_vpn_passes_preflight_before_runtime_invocation(self):
+        self.inputs()
+        with socket.socket() as listener:
+            listener.bind(('127.0.0.1',0))
+            listener.listen(1)
+            port=listener.getsockname()[1]
+            (self.workspace/'openvpn-cn.conf').write_text('proto tcp-client\nremote 127.0.0.1 '+str(port)+'\n')
+            result=self.run_script('run-repos.sh','--work-dir',self.workspace,'--profile','cn')
+            self.assertEqual(result.returncode,99,result.stdout+result.stderr)
+            self.assertTrue(self.marker.exists())
+            self.assertIn('VPN TCP endpoint is reachable',result.stdout)
 
     def test_external_certificate_and_missing_host_key_are_reported(self):
         self.inputs()

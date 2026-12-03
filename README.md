@@ -60,6 +60,37 @@ chmod 600 "$WORK_DIR/openvpn-cn.conf" "$WORK_DIR/vpn.auth" "$WORK_DIR/known_host
 
 已有部署继续兼容：优先使用 `repo.txt`，不存在时读取 `repositories.txt`；不传 `--work-dir` 时保留项目下 `.local/` 和 `repositories/` 的旧布局。`VPN_CONFIG_DIR`、`--repos-file`、`--repos-dir` 可显式覆盖相应位置。
 
+## VPN 网络 preflight
+
+文件准备和网络检查分两步；原有 `--check` 与 `--dry-run` 保持离线。文件校验通过后、拉取或构建镜像前，可以执行：
+
+```bash
+./prepare-files.sh --work-dir "$WORK_DIR" --check --check-network --profile cn
+```
+
+实际启动 `run-repos.sh` / `run-sync.sh` 也会自动执行这项检查，在容器创建前发现 TCP 连接问题。脚本使用 Python socket，效果类似 TCP `nc -vz`，不要求额外安装 netcat。默认每个端点约 30 秒，包括 DNS 解析；启动器可通过 `VPN_PREFLIGHT_TIMEOUT` 配置（大于 0，不超过 60 秒），独立检查可传 `--network-timeout`。
+
+检查由宿主机上的 `scripts/vpn_preflight.py` 处理，读取选定 VPN 配置中的 `remote`、`proto`、`port` / `rport` 和 `<connection>`，保留多个端点的回退关系：至少一个 TCP 端点可达时通过；所有可检查的 TCP 端点均失败时提前退出，区分 DNS 失败、超时和连接拒绝。超时可能来自网络策略、路由或服务端，并不能只凭它判定 Wi-Fi 限制。
+
+UDP 无法用 `nc -zvu` 可靠确认，脚本明确标记 `INCONCLUSIVE`，交给真实 OpenVPN 握手验证。包含代理、外部配置或动态传输选项等无法可靠静态判断的设置也标记为无法预判，避免把代理后的远端直连失败误判为不可用。有 UDP 回退时，不能仅因 TCP 失败而阻断全部回退路径。无法预判不等于 VPN 已验证。
+
+网络检查失败时会逐项输出目标地址、端口和错误分类：`VPN_DNS_TIMEOUT`（DNS 解析超时）、`VPN_DNS_FAILED`（DNS 解析失败）、`VPN_TCP_TIMEOUT`（限时内未连接）、`VPN_TCP_REFUSED`（连接拒绝）、`VPN_NO_ROUTE`（主机/网络不可达）、`VPN_PERMISSION_DENIED`（本地策略拒绝）或 `VPN_PROBE_ERROR`（探针执行异常）。全部候选 TCP 目标失败后输出 `VPN_PORT_UNREACHABLE` 并返回非零；启动器追加 `SYNC_ABORTED`，说明容器未创建、VPN/Git 未开始。
+
+容器启动由宿主机的 `scripts/run-container.sh` 包装：保留 `--rm`，另用私有 `--cidfile` 记录本次创建的容器 ID。正常退出或运行失败后检查并删除该 ID 对应的残留容器，反馈 `CONTAINER_REMOVED`；创建未发生则反馈 `CONTAINER_NOT_CREATED`。只清理本次容器，不按名字猜测删除已有容器，也不执行全局 prune。原始失败原因与非零退出码保留；如果 runtime 不可达或强制删除失败，会明确输出 `CONTAINER_CLEANUP_FAILED` 及日志路径，不声称销毁成功。诊断日志、宿主机仓库和镜像不因容器删除而清空。
+
+TCP 握手通过只表示当前执行检查的主机能连接该端口；它不验证 OpenVPN TLS、凭据、隧道路由或 Git，也不保证容器网络完全相同。检查不发送 VPN 用户名、密码或证书。
+
+手动检查实际 VPN 目标：
+
+```bash
+# macOS：-G 设置 TCP 连接超时。
+nc -vz -G 5 VPN_HOST VPN_PORT
+# Linux：常见 OpenBSD netcat 用 -w 设置超时。
+nc -vz -w 5 VPN_HOST VPN_PORT
+```
+
+公共探针可辅助对照，例如 [Portquiz HTTPS tester](https://portquiz.takao-tech.com/) 提供 TCP 端口测试；但公共探针可达不能代替实际 VPN 端点可达，也不自动作为项目启动依赖。
+
 ## 选择镜像来源
 
 ### 方式 A：直接拉取 CI 镜像，无需本地构建
@@ -67,24 +98,19 @@ chmod 600 "$WORK_DIR/openvpn-cn.conf" "$WORK_DIR/vpn.auth" "$WORK_DIR/known_host
 镜像：`ghcr.io/chunyiw8080/codex-knowledge-update`，平台为 `linux/arm64`。
 
 ```bash
-./pull-image.sh latest
-IMAGE_TAG=ghcr.io/chunyiw8080/codex-knowledge-update:latest \
-  ./run-repos.sh --work-dir "$WORK_DIR" --profile cn
-```
-
-第一条只拉取镜像，不启动容器或 VPN；第二条执行同步。本方式不需要本机 BuildKit。
-
-`latest` 是可变别名。固定版本时，从 [Actions 构建摘要](https://github.com/chunyiw8080/codex-knowledge-update/actions) 获取 8 位 tag，并在拉取和运行时使用同一个版本：
-
-```bash
-# 将 latest 换成 Actions 摘要提供的 8 位 tag。
-VERSION=latest
+VERSION=88a5fca7-arm64  # 格式示例；替换为 Actions 摘要中的实际标签
 ./pull-image.sh "$VERSION"
 IMAGE_TAG="ghcr.io/chunyiw8080/codex-knowledge-update:$VERSION" \
   ./run-repos.sh --work-dir "$WORK_DIR" --profile cn
 ```
 
-Tag 为**镜像实际 SHA-256 摘要去掉 `sha256:` 后的前 8 位**，不是 Git commit 的前 8 位。需要完整内容固定时，可使用 `./pull-image.sh sha256:完整64位摘要`，并设置 `IMAGE_TAG=ghcr.io/chunyiw8080/codex-knowledge-update@sha256:完整64位摘要`。
+第一条只拉取镜像，不启动容器或 VPN；第二条执行同步。本方式不需要本机 BuildKit。
+
+新发布的镜像标签统一为 `<镜像 SHA-256 前八位>-<架构>`，例如 `88a5fca7-arm64` 或 `88a5fca7-amd64`。示例标签只说明格式，实际值请从 [Actions 构建摘要](https://github.com/chunyiw8080/codex-knowledge-update/actions) 获取；它不是 Git commit，也不是本地 Docker image ID。发布前会检查镜像实际架构与后缀一致，之后不再生成无架构后缀的标签或 `latest`。
+
+本分支使用 Apple Container，选择 `-arm64` 镜像。Linux + Docker 用法见 [linux 分支](https://github.com/chunyiw8080/codex-knowledge-update/tree/linux)，支持 AMD64 和 ARM64。两个分支的容器内 VPN/Git 程序保持一致。
+
+需要完整内容固定时，可使用 `./pull-image.sh sha256:完整64位摘要`，并设置 `IMAGE_TAG=ghcr.io/chunyiw8080/codex-knowledge-update@sha256:完整64位摘要`。
 
 GHCR 首次创建的包默认私有。包所有者需在 [Package settings](https://github.com/users/chunyiw8080/packages/container/codex-knowledge-update/settings) 中将可见性设为 Public，其他用户才能匿名拉取。私有包则需要另行授权 registry 登录；Git 仓库的 SSH 私钥不等同于 GHCR 登录凭据。
 
@@ -168,6 +194,7 @@ HTTPS URL 会转换为对应服务器的 SSH 地址，复用 SSH 私钥。默认
 | `SSH_KEY_PATH` | `$HOME/.ssh/id_ed25519` |
 | `KNOWN_HOSTS_PATH` | 配置目录下的 `known_hosts` |
 | `IMAGE_TAG` | `codex-knowledge-update:debian13` |
+| `VPN_PREFLIGHT_TIMEOUT` | TCP 端点检查默认 30 秒，包括 DNS |
 | `VPN_TIMEOUT` | VPN 初始化限时，默认 90 秒 |
 | `GIT_TIMEOUT` | 每次 Git 操作限时，默认 1800 秒 |
 | `VPN_DNS` | 可选的 VPN DNS IP，多个 IP 用空格分隔 |
@@ -191,11 +218,11 @@ python3 scripts/check_public_files.py
 编排文件：`.github/workflows/build-image.yml`。
 
 - Pull request：公开文件检查、Shell 检查、离线测试、原生 ARM64 镜像构建，以及无网络的入口帮助测试；不发布镜像。
-- `main` 推送或手动运行：上述检查通过后，使用仓库内置的 `GITHUB_TOKEN` 发布 GHCR；无需配置 VPN 或 SSH Secrets。
-- 镜像先按实际摘要推送，通过入口测试后生成 SHA-256 前 8 位 tag 和 `latest`，并验证这两个 tag 的摘要与原镜像一致。
+- `main` / `linux` 推送或在对应分支手动运行：上述检查通过后，使用仓库内置的 `GITHUB_TOKEN` 发布 GHCR；无需配置 VPN 或 SSH Secrets。
+- 镜像先按实际摘要推送，通过入口测试后生成 `<SHA-256 前八位>-<架构>` 标签，并验证其摘要与原镜像一致。
 - CI 构建和本机构建复用 `scripts/prepare-build-context.sh`，只传入明确列出的程序、离线测试与公开 CA bundle，不传入私有配置和文档仓库。
 
-GitHub Actions 运行在原生 `ubuntu-24.04-arm`，构建目标仅为 Apple Silicon 使用的 `linux/arm64`。发布仅在 `main` 执行，发布任务拥有 `packages: write` 权限；PR 的验证任务只有代码读取权限。
+GitHub Actions 按分支选择原生 runner：`main` 使用 `ubuntu-24.04-arm` 构建 `linux/arm64`；`linux` 同时使用该 runner 和 `ubuntu-24.04`，分别构建 `linux/arm64` 与 `linux/amd64`。发布仅在这两个分支执行，发布任务拥有 `packages: write` 权限；PR 的验证任务只有代码读取权限。
 
 首次发布后如无法匿名下载，检查 GHCR 包可见性和组织策略，不需要重新构建镜像来改变可见性。
 

@@ -122,6 +122,18 @@ Obtain host keys from trusted user records, verified existing `known_hosts`, or 
 
 Current scripts use an unencrypted SSH private key. For a passphrase-protected key, establish a usable SSH agent approach and required adaptation; do not remove its passphrase. A VPN requiring fresh manual approval or verification codes cannot be claimed to run unattended.
 
+Before pulling/building an image, run the explicit network preflight after the offline file check:
+
+```bash
+./prepare-files.sh --work-dir "$WORK_DIR" --check --check-network --profile cn
+```
+
+Use the selected profile. Probe the actual VPN endpoint, not a general public server. The check reads direct TCP remotes, transport/port defaults, connection blocks, and fallback endpoints, using a bounded DNS/TCP connect without credentials. All direct TCP candidates failing stops the launch; timeout alone does not establish which network device or policy caused it. `VPN_PREFLIGHT_TIMEOUT` controls launch-time checks (default 30 seconds per endpoint, maximum 60); standalone checks accept `--network-timeout`.
+
+UDP and proxy/dynamic configurations may be explicitly `INCONCLUSIVE`; do not treat UDP `nc -zvu` success as proof. Preserve UDP fallbacks for runtime handshake verification. Successful TCP connect still does not prove VPN TLS/authentication, container reachability, or Git access. Public port testers are optional diagnostics and never replace the configured VPN target. Real launcher invocations repeat this check; `--dry-run` stays offline. If the current network blocks the VPN endpoint, report the evidence and wait for the user to change networks before starting synchronization.
+
+For failed TCP preflight, report the configured host/port, error code and observed cause (DNS, timeout, refusal, no route, denied permission, or probe failure). Treat all candidate TCP endpoints failing as a hard stop; never infer Wi-Fi blocking from timeout alone. Preflight runs before container creation, so report that no container was started. For failures after creation, `scripts/run-container.sh` retains the original error/exit status and removes only the ID recorded by this run's `--cidfile`. Report cleanup success, or `CONTAINER_CLEANUP_FAILED` with its diagnostic path if removal could not be verified. Do not delete other containers, host repositories, logs, or images to satisfy cleanup.
+
 ## 5. Validate the TXT list and host destinations
 
 List format:
@@ -153,18 +165,17 @@ Offer both methods and preserve the user's preference. When a compatible prebuil
 **Method A: pull the CI-published ARM64 image.** The image is `ghcr.io/chunyiw8080/codex-knowledge-update`; local BuildKit is not needed:
 
 ```bash
-./pull-image.sh latest
-IMAGE_TAG=ghcr.io/chunyiw8080/codex-knowledge-update:latest \
+VERSION=88a5fca7-arm64  # Replace with a real Actions tag.
+./pull-image.sh "$VERSION"
+IMAGE_TAG="ghcr.io/chunyiw8080/codex-knowledge-update:$VERSION" \
   ./run-repos.sh --work-dir "$WORK_DIR" --profile cn
 ```
 
-The pull command does not start a container or connect VPN; the second command performs synchronization. Replace `cn` with the chosen profile. Replace `latest` with an 8-character tag from the CI summary when needed. This tag is the first eight hexadecimal characters of the actual image SHA-256 digest after removing `sha256:`, not a Git commit identifier. For exact content pinning, use a full `image@sha256:...` reference and set the same `IMAGE_TAG`.
-
-Record the pulled image's actual digest and `linux/arm64` platform; check its source and script interface. `latest` is a moving alias. GHCR packages initially default to private: if anonymous pulls are denied, check publication and package visibility. The owner may need to set the package to Public in GitHub Package settings, or authorize registry login. Do not request password text or silently switch to a local build.
+The pull command does not start a container or VPN; the second command synchronizes. Obtain a real `8hex-arm64` tag from the Actions summary. The prefix is the first eight characters of the actual image manifest SHA-256 digest, not a Git commit or Docker image ID. New releases use `<prefix>-<architecture>` without publishing bare prefixes or `latest`. The `linux` branch publishes AMD64 and ARM64; this Apple Container branch uses ARM64. Full digest pinning is also supported. Verify the actual digest, platform and image source. For denied GHCR pulls, check publication and visibility before authorized registry login; do not request password text or silently switch to a local build.
 
 **Method B: build locally.** When the user chooses a local build, changes image-internal code, or needs a self-maintained offline image, run `./build.sh`. Then use the default local tag `codex-knowledge-update:debian13` with the synchronization scripts. Reuse an already compatible local image when possible.
 
-Local builds use the project scripts' HTTPS package sources and public CA bootstrap. Do not disable TLS verification to work around download errors. Build-time tests stay offline and do not use real VPN or Git credentials. CI publishes only after tests pass on `main`; pull requests test without publishing. Distinguish checks already executed from pending runtime tests.
+Local builds use the project scripts' HTTPS package sources and public CA bootstrap. Do not disable TLS verification to work around download errors. Build-time tests stay offline and do not use real VPN or Git credentials. CI publishes after tests pass on `main` (ARM64) or `linux` (AMD64 and ARM64); pull requests test without publishing. Distinguish checks already executed from pending runtime tests.
 
 When starting the target container is allowed, verify that the launcher grants `NET_ADMIN`. If separate TUN diagnosis is needed, use a disposable container without secret mounts, override the application entrypoint with `--entrypoint`, and run:
 

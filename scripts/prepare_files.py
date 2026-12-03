@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare a user-selected private workspace, then check files without networking."""
+"""Prepare a user-selected private workspace, then check files and optionally probe VPN TCP endpoints."""
 import argparse
 import os
 from pathlib import Path
@@ -9,6 +9,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from sync_repos import canonical_url, parse_list
+from vpn_preflight import check_network
 
 PROJECT = Path(__file__).resolve().parent.parent
 
@@ -158,7 +159,7 @@ def check_files(config_dir, profile, repos_file=None, known_hosts=None, ssh_key=
     print('Offline file check passed. Configuration: '+str(root))
     if snapshot_url is None:
         print('Repository list: '+str(repos_file))
-    print('No network connection was attempted; VPN and repository access still require runtime verification.')
+    print('Offline file checks did not access the network. VPN and repository access still require runtime verification.')
     return True
 
 
@@ -166,6 +167,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--work-dir')
     parser.add_argument('--check', action='store_true')
+    parser.add_argument('--check-network', action='store_true', help='with --check, probe actual VPN TCP endpoints without VPN authentication')
+    parser.add_argument('--network-timeout', type=float, default=30, help='DNS/connect deadline per endpoint, 0 < seconds <= 60')
     parser.add_argument('--profile', choices=('cn', 'jp'))
     parser.add_argument('--config-dir')
     parser.add_argument('--repos-file')
@@ -173,6 +176,8 @@ def main():
     parser.add_argument('--ssh-key')
     parser.add_argument('--snapshot-url')
     args = parser.parse_args()
+    if args.check_network and not args.check:
+        parser.error('--check-network requires --check')
     if not args.check:
         if not args.work_dir:
             parser.error('First ask the user for a workspace, then provide --work-dir ABSOLUTE_PATH')
@@ -181,8 +186,13 @@ def main():
     if not args.profile or not (args.config_dir or args.work_dir):
         parser.error('--check requires --profile and --work-dir or --config-dir')
     config = args.config_dir or absolute_path(args.work_dir)
-    return 0 if check_files(config, args.profile, args.repos_file, args.known_hosts,
-                            args.ssh_key or os.environ.get('SSH_KEY_PATH'), args.snapshot_url) else 1
+    if not check_files(config, args.profile, args.repos_file, args.known_hosts,
+                       args.ssh_key or os.environ.get('SSH_KEY_PATH'), args.snapshot_url):
+        return 1
+    if args.check_network:
+        text = (Path(config)/('openvpn-'+args.profile+'.conf')).read_text()
+        return 0 if check_network(text, args.network_timeout) else 1
+    return 0
 
 
 if __name__ == '__main__':

@@ -122,6 +122,18 @@ container build --help
 
 当前脚本使用无口令 SSH 私钥；若密钥需要交互口令，先确认 SSH agent 方案及所需适配，不移除口令。每次需要批准或验证码的 VPN，不能宣称可以无人值守运行。
 
+离线文件检查通过后、拉取或构建镜像前，增加网络 preflight：
+
+```bash
+./prepare-files.sh --work-dir "$WORK_DIR" --check --check-network --profile cn
+```
+
+使用实际选择的配置，探测配置中的真实 VPN 目标，不以通用公共服务器代替。检查解析 TCP 远端、协议/端口默认值、connection 块和回退端点，在限时内进行 DNS/TCP 连接，不发送凭据。全部可检查 TCP 目标失败时停止启动；超时本身不能确定是哪一侧网络策略造成。启动器可用 `VPN_PREFLIGHT_TIMEOUT` 设置限时，默认每端点 30 秒、最多 60 秒；独立检查可用 `--network-timeout`。
+
+UDP 或代理、动态配置可能明确标记 `INCONCLUSIVE`，不把 UDP `nc -zvu` 成功当作证明，并保留 UDP 回退给真实握手验证。TCP 成功也不代表 VPN TLS/认证、容器网络或 Git 已验证。公共端口测试服务只可辅助诊断，不能代替配置目标。真实启动器会重复执行这项检查，`--dry-run` 仍离线；当前网络阻断时报告证据，等待用户切换网络后再同步。
+
+TCP 预检失败时，明确报告目标主机/端口、错误码和实际观察到的原因（DNS、超时、拒绝连接、无路由、权限或探针异常）。所有候选 TCP 端点失败即停止；不能仅凭超时断言 Wi-Fi 策略阻断。预检在容器创建前执行，应说明未启动容器。创建后失败由 `scripts/run-container.sh` 保留原始错误/退出码，并只删除本次 `--cidfile` 记录的容器。必须报告清理成功，或在无法确认销毁时反馈 `CONTAINER_CLEANUP_FAILED` 和诊断路径，不删除其他容器、宿主机仓库、日志或镜像。
+
 ## 5. 校验 TXT 和本机目标目录
 
 清单格式为：
@@ -153,18 +165,17 @@ https://git.example.com/team/build-tools main tools
 **方式 A：直接拉取 CI 发布的 ARM64 镜像。** 镜像为 `ghcr.io/chunyiw8080/codex-knowledge-update`，无需启动本机 BuildKit：
 
 ```bash
-./pull-image.sh latest
-IMAGE_TAG=ghcr.io/chunyiw8080/codex-knowledge-update:latest \
+VERSION=88a5fca7-arm64  # 格式示例；替换为实际 Actions 标签。
+./pull-image.sh "$VERSION"
+IMAGE_TAG="ghcr.io/chunyiw8080/codex-knowledge-update:$VERSION" \
   ./run-repos.sh --work-dir "$WORK_DIR" --profile cn
 ```
 
-拉取命令本身不启动容器或连接 VPN；第二条才执行同步。将 `cn` 替换为用户选择的配置。可把 `latest` 替换为 CI 摘要中提供的 8 位 tag；tag 是镜像实际 SHA-256 摘要去掉 `sha256:` 后的前 8 位，不是 Git 提交号。需要严格固定内容时，使用完整的 `镜像名@sha256:…` 引用并设置同一个 `IMAGE_TAG`。
-
-记录拉取后的实际镜像摘要及 `linux/arm64` 平台，并核对其来源与脚本接口。`latest` 是可变别名。GHCR 新包默认私有：匿名拉取被拒绝时，核实是否已发布及包的可见性；需要时由包所有者在 GitHub Package settings 中改为 Public，或在用户授权下进行 registry 登录。不因此要求用户提供密码文本或擅自改用本地构建。
+拉取命令本身不启动容器或 VPN，第二条才同步。从 Actions 摘要取得真实的 `8位十六进制-arm64` 标签；前缀是镜像 manifest 实际 SHA-256 摘要的前八位，不是 Git 提交号或 Docker image ID。新版本统一使用 `<前缀>-<架构>`，不再发布无后缀标签或 `latest`。`linux` 分支发布 AMD64 和 ARM64，当前 Apple Container 分支选择 ARM64，也支持完整摘要固定。核对实际摘要、平台与镜像来源；GHCR 拒绝拉取时检查发布和可见性，需要时使用已授权的登录，不索要密码文本或擅自改为本地构建。
 
 **方式 B：本地构建。** 用户选择本地构建、修改了镜像内代码或需要离线自维护镜像时，运行 `./build.sh`，随后用默认本地标签 `codex-knowledge-update:debian13` 调用同步脚本。可复用满足要求的已有镜像时不重复构建。
 
-本地构建使用项目脚本的 HTTPS 软件源和公开 CA 引导，不为解决下载失败关闭 TLS 校验。构建中只运行离线测试，不用真实 VPN 或 Git 凭据验证镜像。CI 在 `main` 上完成测试后构建发布；PR 只测试、不发布。记录哪些检查已经执行，哪些仍待运行测试。
+本地构建使用项目脚本的 HTTPS 软件源和公开 CA 引导，不为解决下载失败关闭 TLS 校验。构建中只运行离线测试，不用真实 VPN 或 Git 凭据验证镜像。CI 在 `main`（ARM64）或 `linux`（AMD64、ARM64）上完成测试后发布；PR 只测试、不发布。记录哪些检查已经执行，哪些仍待运行测试。
 
 允许启动目标容器时，确认脚本授予 `NET_ADMIN`。若需要单独诊断 TUN，使用不挂载凭据、会自动清理的临时测试容器，以 `--entrypoint` 覆盖应用入口，执行：
 

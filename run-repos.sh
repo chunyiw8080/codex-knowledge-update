@@ -12,6 +12,7 @@ dry_run=false
 usage() {
     cat <<'EOF'
 Usage: ./run-repos.sh --profile cn|jp [--work-dir ABSOLUTE_PATH] [--repos-file FILE] [--repos-dir DIRECTORY] [--dry-run]
+VPN TCP reachability is checked before a real launch; --dry-run stays offline.
 TXT format: URL [branch] [directory-name], one repository per line.
 With --work-dir: configuration and repo.txt in that directory; checkouts in its repos/.
 Legacy defaults: ./.local/repositories.txt and ./repositories/.
@@ -63,8 +64,18 @@ if [[ -z "$repos_root" ]]; then
 fi
 list=$(abs_path "$list")
 repos_root=$(abs_path "$repos_root")
-python3 "$base/scripts/prepare_files.py" --check --profile "$profile" \
-    --config-dir "$config_dir" --repos-file "$list" --known-hosts "$known_hosts" --ssh-key "$key"
+preflight=(--check)
+if ! "$dry_run"; then
+    preflight+=(--check-network --network-timeout "${VPN_PREFLIGHT_TIMEOUT:-30}")
+fi
+if python3 "$base/scripts/prepare_files.py" "${preflight[@]}" --profile "$profile" \
+    --config-dir "$config_dir" --repos-file "$list" --known-hosts "$known_hosts" --ssh-key "$key"; then
+    :
+else
+    status=$?
+    printf '[SYNC_ABORTED] Preflight failed (exit %s). Container not created; VPN and Git were not started.\n' "$status" >&2
+    exit "$status"
+fi
 name="vpn-git-repos-$profile-$(date -u +%Y%m%dT%H%M%SZ)-$$"
 args=(container run --rm --name "$name" --cap-add NET_ADMIN --cpus 1 --memory 512M
     --volume "$config_dir/openvpn-$profile.conf:/run/secrets/openvpn.conf:ro"
@@ -88,4 +99,4 @@ if "$dry_run"; then
 fi
 command -v container >/dev/null || { printf 'Apple Container CLI is missing\n' >&2; exit 1; }
 mkdir -p "$repos_root" "$data_root/cache" "$data_root/output"
-exec "${args[@]}"
+exec "$base/scripts/run-container.sh" container "$data_root/cache" "${args[@]}"
