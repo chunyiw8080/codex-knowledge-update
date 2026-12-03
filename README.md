@@ -1,24 +1,24 @@
 # Codex Knowledge Update
 
-使用 Apple Container 在隔离的 Linux 容器中运行 OpenVPN 和 Git，一次连接 VPN，按 TXT 清单更新宿主机上的多个文档仓库。适合由 Codex 定时任务或本机脚本调用。
+使用 Docker 在隔离的 Linux 容器中运行 OpenVPN 和 Git，一次连接 VPN，按 TXT 清单更新宿主机上的多个文档仓库。适合由 Codex 定时任务或本机脚本调用。
 
 容器负责 VPN、Git 认证和更新，宿主机保留完整 Git 工作区。程序不会执行所拉取仓库中的安装脚本，也不会直接安装或覆盖现有知识库。
 
 ## 环境要求
 
-- Apple Silicon Mac，以及已安装并启动的 Apple Container。
+- Linux 主机（AMD64 或 ARM64），以及已安装并可访问的 Docker Engine。
 - 宿主机有 Bash、Python 3.9+、Git、curl 和 OpenSSH（`ssh-keygen`）。
 - 可用于 Linux OpenVPN 客户端的 VPN 配置及凭据。
 - 可读取目标仓库的无口令 SSH 私钥，以及通过可信渠道核实的 Git 服务器主机密钥。
 
-镜像基于 `debian:trixie-slim`，构建平台为 `linux/arm64`，包含 OpenVPN、Git、OpenSSH、iproute2、DNS 工具、Python 和 tini。运行时授予 `NET_ADMIN`，并要求 Apple Container 的 Linux 内核提供可用的 `/dev/net/tun`。
+镜像基于 `debian:trixie-slim`，支持 `linux/amd64` 和 `linux/arm64`，包含 OpenVPN、Git、OpenSSH、iproute2、DNS 工具、Python 和 tini。运行时授予 `NET_ADMIN` 并映射 `/dev/net/tun`，要求宿主 Linux 内核提供可用的 TUN 设备。
 
 ## 快速开始
 
 先确定一个用于存放私有配置和仓库的**绝对路径**。由 Agent 协助时，应先询问用户保存位置，再创建目录；不要自行选择路径或先启动镜像。
 
 ```bash
-git clone https://github.com/chunyiw8080/codex-knowledge-update.git
+git clone --branch linux https://github.com/chunyiw8080/codex-knowledge-update.git
 cd codex-knowledge-update
 
 # 将路径改为自己选定的专用目录；后续命令沿用这个值。
@@ -95,20 +95,20 @@ nc -vz -w 5 VPN_HOST VPN_PORT
 
 ### 方式 A：直接拉取 CI 镜像，无需本地构建
 
-镜像：`ghcr.io/chunyiw8080/codex-knowledge-update`，平台为 `linux/arm64`。
+镜像：`ghcr.io/chunyiw8080/codex-knowledge-update`，平台为 `linux/amd64` 或 `linux/arm64`，按宿主机架构选择。
 
 ```bash
-VERSION=88a5fca7-arm64  # 格式示例；替换为 Actions 摘要中的实际标签
+VERSION=88a5fca7-arm64  # 格式示例；请替换为 Actions 摘要中的实际标签
 ./pull-image.sh "$VERSION"
 IMAGE_TAG="ghcr.io/chunyiw8080/codex-knowledge-update:$VERSION" \
   ./run-repos.sh --work-dir "$WORK_DIR" --profile cn
 ```
 
-第一条只拉取镜像，不启动容器或 VPN；第二条执行同步。本方式不需要本机 BuildKit。
+第一条只拉取镜像，不启动容器或 VPN；第二条执行同步。本方式不需要本地构建。脚本默认选择宿主机架构，`IMAGE_ARCH` 可显式指定；异架构运行须先确认运行环境支持，不自动安装模拟器。
 
 新发布的镜像标签统一为 `<镜像 SHA-256 前八位>-<架构>`，例如 `88a5fca7-arm64` 或 `88a5fca7-amd64`。示例标签只说明格式，实际值请从 [Actions 构建摘要](https://github.com/chunyiw8080/codex-knowledge-update/actions) 获取；它不是 Git commit，也不是本地 Docker image ID。发布前会检查镜像实际架构与后缀一致，之后不再生成无架构后缀的标签或 `latest`。
 
-本分支使用 Apple Container，选择 `-arm64` 镜像。Linux + Docker 用法见 [linux 分支](https://github.com/chunyiw8080/codex-knowledge-update/tree/linux)，支持 AMD64 和 ARM64。两个分支的容器内 VPN/Git 程序保持一致。
+本分支使用 Linux + Docker：`uname -m` 为 `x86_64` 时选择 `-amd64`，为 `aarch64` / `arm64` 时选择 `-arm64`。Apple Container 用法保留在 [main 分支](https://github.com/chunyiw8080/codex-knowledge-update/tree/main)。两个分支的容器内 VPN/Git 程序保持一致。
 
 需要完整内容固定时，可使用 `./pull-image.sh sha256:完整64位摘要`，并设置 `IMAGE_TAG=ghcr.io/chunyiw8080/codex-knowledge-update@sha256:完整64位摘要`。
 
@@ -193,8 +193,9 @@ HTTPS URL 会转换为对应服务器的 SSH 地址，复用 SSH 私钥。默认
 | `VPN_CONFIG_DIR` | `--work-dir` 指定的目录；未指定时为项目下 `.local` |
 | `SSH_KEY_PATH` | `$HOME/.ssh/id_ed25519` |
 | `KNOWN_HOSTS_PATH` | 配置目录下的 `known_hosts` |
+| `IMAGE_ARCH` | 构建和拉取时默认宿主机架构，可设 `amd64` / `arm64` |
 | `IMAGE_TAG` | `codex-knowledge-update:debian13` |
-| `VPN_PREFLIGHT_TIMEOUT` | TCP 端点检查默认 30 秒，包括 DNS |
+| `VPN_PREFLIGHT_TIMEOUT` | 启动前 TCP 端点检查限时，默认 30 秒 / 端点；包括 DNS |
 | `VPN_TIMEOUT` | VPN 初始化限时，默认 90 秒 |
 | `GIT_TIMEOUT` | 每次 Git 操作限时，默认 1800 秒 |
 | `VPN_DNS` | 可选的 VPN DNS IP，多个 IP 用空格分隔 |
@@ -231,10 +232,16 @@ GitHub Actions 按分支选择原生 runner：`main` 使用 `ubuntu-24.04-arm` �
 - [中文操作技能](skills/skill-cn.md)
 - [English agent skill](skills/SKILL.md)
 
-两个版本都从 macOS 版本、硬件架构和 Apple Container 安装检查开始，先询问文件保存位置、创建 `repos/`、等待用户准备文件并离线校验，再选择预构建镜像或本地构建。英文版已采用标准文件名 `skills/SKILL.md`。支持自动发现 `SKILL.md` 的 Agent，可按其目录规范加载；如选择中文版，可在安装到 Agent 技能目录时将副本重命名为 `SKILL.md`。也可直接让任何具备本机 CLI 能力的 Agent 阅读对应文件。
+两个版本都从 Linux 发行版、硬件架构和 Docker CLI / daemon 检查开始，先询问文件保存位置、创建 `repos/`、等待用户准备文件并离线校验，再选择预构建镜像或本地构建。英文版已采用标准文件名 `skills/SKILL.md`。支持自动发现 `SKILL.md` 的 Agent，可按其目录规范加载；如选择中文版，可在安装到 Agent 技能目录时将副本重命名为 `SKILL.md`。也可直接让任何具备本机 CLI 能力的 Agent 阅读对应文件。
 
 ## 用于定时任务
 
 定时任务调用 `./run-repos.sh --work-dir "$WORK_DIR" --profile cn` 并检查退出码及 JSON 报告即可。实际更新已安装知识库时，可在拉取成功后另行执行备份、索引更新和完整性校验。
 
-本机执行要求 Mac 和 Apple Container 可用；使用 Codex 本地定时任务时也需要桌面应用运行。需要每次手动输入验证码或批准的 VPN 认证方式，不能仅靠本脚本实现无人值守连接。
+本机执行要求 Linux 主机和 Docker daemon 可用；可由用户授权的调度器调用脚本。需要每次手动输入验证码或批准的 VPN 认证方式，不能仅靠本脚本实现无人值守连接。
+
+## Docker 运行注意事项
+
+启动器使用默认隔离网络，不发布服务端口；VPN 和 Git 都是主动出站连接。`--cap-add NET_ADMIN` 用于管理隧道和路由，`--device /dev/net/tun:/dev/net/tun` 暴露 TUN；不需要 `--privileged` 或 host 网络。容器以 root 运行，写入宿主机的文件可能归 root 所有，应按本机权限安排工作目录。
+
+宿主机仍需 Python 3.9+、Git、OpenSSH 和 curl 等依赖。Docker daemon 无法访问、权限不足、TUN 不可用应分别诊断，不自动扩大权限或修改系统设置。

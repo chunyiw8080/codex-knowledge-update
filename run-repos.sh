@@ -77,7 +77,7 @@ else
     exit "$status"
 fi
 name="vpn-git-repos-$profile-$(date -u +%Y%m%dT%H%M%SZ)-$$"
-args=(container run --rm --name "$name" --cap-add NET_ADMIN --cpus 1 --memory 512M
+args=(docker run --rm --name "$name" --cap-add NET_ADMIN --device /dev/net/tun:/dev/net/tun --cpus 1 --memory 512M
     --volume "$config_dir/openvpn-$profile.conf:/run/secrets/openvpn.conf:ro"
     --volume "$config_dir/vpn.auth:/run/secrets/vpn.auth:ro"
     --volume "$key:/run/secrets/id_ed25519:ro"
@@ -97,6 +97,6 @@ if "$dry_run"; then
     printf '\n'
     exit 0
 fi
-command -v container >/dev/null || { printf 'Apple Container CLI is missing\n' >&2; exit 1; }
+command -v docker >/dev/null || { printf 'Docker CLI is missing\n' >&2; exit 1; }
 mkdir -p "$repos_root" "$data_root/cache" "$data_root/output"
-exec "$base/scripts/run-container.sh" container "$data_root/cache" "${args[@]}"
+exec "$base/scripts/run-container.sh" docker "$data_root/cache" "${args[@]}"

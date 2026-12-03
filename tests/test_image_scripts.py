@@ -45,7 +45,7 @@ class ImageScriptTests(unittest.TestCase):
         digest = 'sha256:' + '3' * 64
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            container = root/'container'
+            container = root/'docker'
             container.write_text('#!/usr/bin/env python3\n'
                                  'import json,os,sys\n'
                                  'with open(os.environ["CALLS"],"w") as f: json.dump(sys.argv[1:],f)\n')
@@ -61,7 +61,7 @@ class ImageScriptTests(unittest.TestCase):
     def test_pull_accepts_matching_architecture_and_rejects_other_tags(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            runtime = root/'container'
+            runtime = root/'docker'
             runtime.write_text('#!/bin/sh\nexit 0\n')
             runtime.chmod(0o700)
             environment = dict(os.environ, PATH=str(root)+os.pathsep+os.environ['PATH'], IMAGE_ARCH='arm64')

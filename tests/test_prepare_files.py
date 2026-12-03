@@ -21,7 +21,7 @@ class FilePreparationTests(unittest.TestCase):
         self.marker = self.root/'container-was-called'
         bin_dir = self.root/'bin'
         bin_dir.mkdir()
-        fake = bin_dir/'container'
+        fake = bin_dir/'docker'
         fake.write_text('#!/bin/sh\n: > "$CONTAINER_TEST_MARKER"\nexit 99\n')
         fake.chmod(0o700)
         self.env = dict(os.environ)
@@ -91,8 +91,9 @@ class FilePreparationTests(unittest.TestCase):
                 result = self.run_script(script, '--work-dir', self.workspace, '--profile', 'cn', '--dry-run', *extra)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 command = shlex.split(result.stdout.splitlines()[-1])
-                self.assertEqual(command[0:2], ['container', 'run'])
+                self.assertEqual(command[0:2], ['docker', 'run'])
                 self.assertIn('NET_ADMIN', command)
+                self.assertIn('/dev/net/tun:/dev/net/tun', command)
                 for mount in [str(self.workspace/'cache')+':/cache', str(self.workspace/'output')+':/out',
                               str(self.workspace/'vpn.auth')+':/run/secrets/vpn.auth:ro']:
                     self.assertIn(mount, command)

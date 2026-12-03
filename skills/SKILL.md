@@ -1,65 +1,46 @@
 ---
-name: apple-container-knowledge-update
-description: Inspect and prepare Apple Container on macOS, then use an OpenVPN container to clone or fast-forward multiple host Git documentation repositories from a TXT list. Use to deploy, run, or troubleshoot codex-knowledge-update; downloading repositories does not imply installing a knowledge base or publishing code.
+name: docker-knowledge-update
+description: Inspect Linux architecture and Docker CLI/daemon access, then use an OpenVPN container to clone or fast-forward multiple host Git documentation repositories from a TXT list. Use to deploy, run, or troubleshoot codex-knowledge-update; downloading repositories does not imply installing a knowledge base or publishing code.
 ---
 
-# Update Documentation Repositories with Apple Container
+# Update Documentation Repositories with Docker
 
-Use `https://github.com/chunyiw8080/codex-knowledge-update` to connect OpenVPN and read Git repositories inside a Linux container, keeping complete checkouts in mounted macOS directories. Follow the user's requested scope. If the current task is only to write or review this skill, do not execute its deployment workflow.
+Use `https://github.com/chunyiw8080/codex-knowledge-update` to connect OpenVPN and read Git repositories inside a Linux container, keeping complete checkouts in mounted Linux directories. Follow the user's requested scope. If the current task is only to write or review this skill, do not execute its deployment workflow.
 
-## 1. First inspect the macOS version and architecture
+## 1. First inspect the Linux distribution and architecture
 
-Run these read-only checks before deciding what to do next:
+Run read-only checks before choosing images or installation steps:
 
 ```bash
 uname -s
-sw_vers -productVersion
-sw_vers -buildVersion
+cat /etc/os-release
 uname -m
-sysctl -n hw.optional.arm64 2>/dev/null || true
-sysctl -in sysctl.proc_translated 2>/dev/null || true
 ```
 
-- Confirm Darwin/macOS and record the actual OS version and hardware architecture.
-- Upstream Apple Container currently supports Apple Silicon and macOS 26 or later. Also verify requirements for the specific release you intend to use.
-- If `uname -m` reports `x86_64`, use `hw.optional.arm64` and `sysctl.proc_translated` to distinguish an Intel Mac from a translated Rosetta process. Prefer native ARM64 tooling on Apple Silicon.
-- If the host is unsupported, explain the exact mismatch and stop this deployment path. Do not upgrade macOS or substitute Docker Desktop, Podman, or another product on your own.
+Confirm Linux and record the distribution, version, and architecture. Map `x86_64` / `amd64` to `linux/amd64`, and `aarch64` / `arm64` to `linux/arm64`. This branch supports these two architectures. Do not substitute another runtime, change the OS, or install emulation for an unsupported host without the user's instruction.
 
-Source: [Apple Container requirements](https://github.com/apple/container#requirements). Recheck when executing this skill; its review date is not a permanent compatibility guarantee.
-
-## 2. Then check whether Apple Container is installed
+## 2. Then check Docker CLI, daemon access, and TUN
 
 ```bash
-command -v container
-test -x /usr/local/bin/container && /usr/local/bin/container --version
+command -v docker
+docker --version
+docker version
+docker info
+docker context show
+test -c /dev/net/tun
 ```
 
-If the command is on PATH, run:
+Distinguish a missing CLI, a stopped or unreachable daemon, socket permission errors, and an unsuitable Docker context. Verify the intended daemon host and its architecture; bind-mount paths refer to that host. Reuse an existing usable installation. Starting a service or installing Docker must fit the user's authorized task; do not change socket permissions, add users to groups, reinstall, or restart other tasks' services automatically.
 
-```bash
-container --version
-container system status
-container run --help
-container build --help
-```
+The launchers need `--cap-add NET_ADMIN` and `--device /dev/net/tun:/dev/net/tun`, a writable bind-mounted workspace, and outbound VPN/Git connectivity. Do not use `--privileged` or host networking. A rootless or restricted daemon may not provide the required device/capability access; report the actual restriction rather than assuming host root or a TUN node alone proves support.
 
-Handle these cases separately:
-
-- **Installed and usable:** record CLI and server versions. Check actual CLI support for `--cap-add`, bind mounts, `--entrypoint`, and other required options. Reuse the existing installation.
-- **Installed but absent from PATH:** verify `/usr/local/bin/container`; use its absolute path or adjust PATH for this session. Do not reinstall because of a PATH issue.
-- **Service stopped:** if deployment or synchronization is authorized, run `container system start`. Record existing service, container, and builder state first.
-- **Execution environment denies access:** errors such as `Operation not permitted` can originate from the agent sandbox or host service access restrictions. Use the environment's permission mechanism; do not immediately conclude that Container is missing or broken.
-- **Actually missing or incompatible:** install or adapt only when environment preparation is within the user's task. A read-only inspection does not authorize installation.
-
-When installation is needed, choose a compatible official ARM64 release from [Releases](https://github.com/apple/container/releases), recording its version and source. Check the package signature with `pkgutil --check-signature`; verify published checksums when provided. Follow the current environment's permission process. Let the user handle administrator passwords or required system interactions; do not request password text.
-
-Do not automatically uninstall, reset, or upgrade a usable installation. Do not stop other tasks' containers.
+When installation is within scope, follow the official Docker instructions for the detected distribution and verify the installed version. Do not apply another distribution's package commands or replace host networking/DNS configuration to make this project run.
 
 ## 3. Establish the project location and scope
 
 Locate the user-selected project directory. For an existing checkout, read its current `README.md`, `run-repos.sh --help`, and `run-sync.sh --help`; actual script parameters are authoritative. Preserve existing configuration and local changes. Run all subsequent `./...` project scripts from that project root.
 
-If a fresh deployment is requested and no checkout exists, clone the public project into the chosen new directory. Do not update or overwrite another working copy merely to run synchronization.
+If a fresh deployment is requested and no checkout exists, clone the public project with `git clone --branch linux https://github.com/chunyiw8080/codex-knowledge-update.git` into the chosen new directory. Do not update or overwrite another working copy merely to run synchronization.
 
 Determine the profile alias, TXT file, and host checkout root. Reuse choices already provided in the conversation. `cn` and `jp` are aliases; do not infer servers from those names or switch profiles automatically.
 
@@ -73,7 +54,7 @@ This workflow does not implicitly authorize creating schedules, installing a hos
 
 ## 4. Prepare files: create the workspace, then wait for the user
 
-First verify host Git, curl, Bash, OpenSSH (`ssh-keygen`), and Python 3.9+. Use native `linux/arm64` images.
+First verify host Git, curl, Bash, OpenSSH (`ssh-keygen`), and Python 3.9+. Use a native `linux/amd64` or `linux/arm64` image matching the intended Docker host.
 
 **Ask first: “Which local directory should hold the VPN configuration, credentials, and repository list? Please provide an absolute path.”** Reuse a dedicated location already specified; do not ask again or guess one. Set `WORK_DIR` to the confirmed path and use that same value in subsequent commands. Keep private workspace data separate from public source files; the checkout's ignored `.local/` is also suitable.
 
@@ -162,22 +143,24 @@ Replace `cn` with the chosen alias. Supply `--repos-file` and `--repos-dir` when
 
 Offer both methods and preserve the user's preference. When a compatible prebuilt image is available, do not require a local build.
 
-**Method A: pull the CI-published ARM64 image.** The image is `ghcr.io/chunyiw8080/codex-knowledge-update`; local BuildKit is not needed:
+**Method A: pull the CI-published native image.** The image is `ghcr.io/chunyiw8080/codex-knowledge-update`; a local build is not needed:
 
 ```bash
-VERSION=88a5fca7-arm64  # Replace with a real Actions tag.
+VERSION=88a5fca7-arm64  # Replace with an actual tag from the Actions summary.
 ./pull-image.sh "$VERSION"
 IMAGE_TAG="ghcr.io/chunyiw8080/codex-knowledge-update:$VERSION" \
   ./run-repos.sh --work-dir "$WORK_DIR" --profile cn
 ```
 
-The pull command does not start a container or VPN; the second command synchronizes. Obtain a real `8hex-arm64` tag from the Actions summary. The prefix is the first eight characters of the actual image manifest SHA-256 digest, not a Git commit or Docker image ID. New releases use `<prefix>-<architecture>` without publishing bare prefixes or `latest`. The `linux` branch publishes AMD64 and ARM64; this Apple Container branch uses ARM64. Full digest pinning is also supported. Verify the actual digest, platform and image source. For denied GHCR pulls, check publication and visibility before authorized registry login; do not request password text or silently switch to a local build.
+The pull command does not start a container or connect VPN; the second command performs synchronization. Use the selected profile. Choose `-amd64` for an x86_64 host and `-arm64` for an ARM64 host. Obtain a real architecture-matching tag from the Actions summary; example tags only demonstrate the format. The prefix is the first eight hexadecimal characters of the actual image manifest SHA-256 digest, not a Git commit or Docker image ID. New releases use `<prefix>-<architecture>` and do not publish bare prefixes or `latest`. This `linux` branch publishes both `-amd64` and `-arm64`; `main` retains Apple Container instructions. For exact content pinning, use a full `image@sha256:...` reference and the same `IMAGE_TAG`.
+
+Record the actual digest and verify the platform matches the target Docker host. `IMAGE_ARCH=amd64|arm64` explicitly selects the build/pull architecture; otherwise the scripts use the host architecture. For denied GHCR pulls, check publication and visibility, then use authorized registry login if required; do not request password text or silently switch to local builds.
 
 **Method B: build locally.** When the user chooses a local build, changes image-internal code, or needs a self-maintained offline image, run `./build.sh`. Then use the default local tag `codex-knowledge-update:debian13` with the synchronization scripts. Reuse an already compatible local image when possible.
 
 Local builds use the project scripts' HTTPS package sources and public CA bootstrap. Do not disable TLS verification to work around download errors. Build-time tests stay offline and do not use real VPN or Git credentials. CI publishes after tests pass on `main` (ARM64) or `linux` (AMD64 and ARM64); pull requests test without publishing. Distinguish checks already executed from pending runtime tests.
 
-When starting the target container is allowed, verify that the launcher grants `NET_ADMIN`. If separate TUN diagnosis is needed, use a disposable container without secret mounts, override the application entrypoint with `--entrypoint`, and run:
+When starting the target container is allowed, verify `NET_ADMIN` and the TUN device mapping in the Docker command. If separate TUN diagnosis is needed, use a disposable container without secret mounts, override the application entrypoint with `--entrypoint`, and run:
 
 ```bash
 test -c /dev/net/tun
@@ -188,7 +171,7 @@ ip tuntap del dev tun-check mode tun
 
 Run these commands inside the container. A device node or kernel version alone does not establish that a TUN interface can be created; use the actual creation result. `DOWN` is normal for an interface that has not been enabled or assigned an address.
 
-For `TUNSETIFF: Operation not permitted`, first check `--cap-add NET_ADMIN` at container creation. Container root does not automatically receive all capabilities. Do not default to `ALL` or pretend that sudo or chmod can add a missing capability. If the device or driver is unavailable, inspect the actual kernel and device exposure before considering kernel changes.
+For `TUNSETIFF: Operation not permitted`, first check `--cap-add NET_ADMIN`, the `--device /dev/net/tun:/dev/net/tun` mapping, and daemon restrictions at container creation. Container root does not automatically receive all capabilities. Do not default to `ALL` or pretend that sudo or chmod can add a missing capability. If the device or driver is unavailable, inspect the actual kernel and device exposure before considering kernel changes.
 
 ## 7. Connect VPN and process repositories sequentially
 
@@ -218,11 +201,11 @@ Preserve local changes when one repository fails and continue the remaining list
 
 Inspect overall and per-repository `cloned`, `updated`, `unchanged`, or `failed` states in `$WORK_DIR/output/repos/latest.json`. Verify actual branches, HEAD values, and local changes. For a fresh deployment, test both the initial clone and subsequent update paths.
 
-Confirm that this run's temporary containers are removed and its VPN is stopped. Restore only service state changed by this task. If the task started a previously stopped BuildKit instance, stop it only after confirming no other build is using it. Do not disrupt other tasks.
+Confirm that this run's temporary containers are removed and its VPN is stopped. Restore only service state changed by this task. Do not stop the Docker daemon or a builder if another task is using it. Do not disrupt other tasks.
 
 Report:
 
-- Actual macOS, hardware architecture, Container versions, and preparation completed.
+- Actual Linux, hardware architecture, Docker CLI/server versions and context, and preparation completed.
 - Selected profile, list location, and host checkout directories, without exposing passwords or private keys.
 - Each repository's result, branch, and commit; evidence and next prerequisites for failures.
 - Whether build or image pull, TUN, VPN, Git, and host persistence were actually tested. Do not equate a successful build or pull with successful synchronization.
@@ -237,7 +220,7 @@ This file relies only on Markdown and local CLI tools, not Codex-specific tools 
 
 ## References
 
-- [Project documentation and current parameters](https://github.com/chunyiw8080/codex-knowledge-update)
-- [Apple Container installation and requirements](https://github.com/apple/container)
-- [Apple Container CLI reference](https://github.com/apple/container/blob/main/docs/command-reference.md)
-- [Linux capability configuration](https://github.com/apple/container/blob/main/docs/runtime-configuration.md#control-linux-capabilities)
+- [Linux branch and current parameters](https://github.com/chunyiw8080/codex-knowledge-update/tree/linux)
+- [Docker Engine installation](https://docs.docker.com/engine/install/)
+- [Docker run, capabilities and devices](https://docs.docker.com/engine/containers/run/)
+- [Docker multi-platform builds](https://docs.docker.com/build/building/multi-platform/)

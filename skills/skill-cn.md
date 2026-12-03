@@ -1,65 +1,46 @@
 ---
-name: apple-container-knowledge-update
-description: 在 macOS 上检查并准备 Apple Container 环境，使用 OpenVPN 容器按 TXT 清单克隆或快进更新宿主机上的多个 Git 文档仓库。适用于部署、运行和排查 codex-knowledge-update；仅将文档下载到本机，不隐含安装知识库或发布代码。
+name: docker-knowledge-update
+description: 在 Linux 上检查并准备 Docker 环境，使用 OpenVPN 容器按 TXT 清单克隆或快进更新宿主机上的多个 Git 文档仓库。适用于部署、运行和排查 codex-knowledge-update；仅将文档下载到本机，不隐含安装知识库或发布代码。
 ---
 
-# Apple Container 文档仓库更新
+# Docker 文档仓库更新
 
-使用项目 `https://github.com/chunyiw8080/codex-knowledge-update`，在 Linux 容器内连接 OpenVPN 和读取 Git 仓库，将完整工作区保存在 macOS 挂载目录。按用户指定的工作范围执行以下流程；若当前任务只是编写或审阅本技能，不执行部署流程。
+使用项目 `https://github.com/chunyiw8080/codex-knowledge-update`，在 Linux 容器内连接 OpenVPN 和读取 Git 仓库，将完整工作区保存在 Linux 挂载目录。按用户指定的工作范围执行以下流程；若当前任务只是编写或审阅本技能，不执行部署流程。
 
-## 1. 首先检查 macOS 版本与架构
+## 1. 首先检查 Linux 发行版和架构
 
-先运行只读检查，再决定后续操作：
+先执行只读检查，再选择镜像或安装方式：
 
 ```bash
 uname -s
-sw_vers -productVersion
-sw_vers -buildVersion
+cat /etc/os-release
 uname -m
-sysctl -n hw.optional.arm64 2>/dev/null || true
-sysctl -in sysctl.proc_translated 2>/dev/null || true
 ```
 
-- 确认操作系统是 Darwin/macOS，并记录实际版本与硬件架构。
-- Apple Container 当前上游支持环境为 Apple Silicon、macOS 26 或更高版本；同时核对准备使用的具体发行版本要求。
-- `uname -m` 为 `x86_64` 时，结合 `hw.optional.arm64` 和 `sysctl.proc_translated` 区分 Intel Mac 与 Rosetta 转译进程。Apple Silicon 上优先使用原生 ARM64 工具链。
-- 当前主机不满足要求时，说明具体不匹配项并停止此部署路径。不要自行升级 macOS，或改用 Docker Desktop、Podman 等替代产品。
+确认是 Linux，记录发行版、版本和架构。`x86_64` / `amd64` 对应 `linux/amd64`，`aarch64` / `arm64` 对应 `linux/arm64`。当前分支支持这两种架构；不为不支持的环境擅自换运行时、换操作系统或安装模拟器。
 
-版本要求来源：[Apple Container 官方 README](https://github.com/apple/container#requirements)。后续执行时重新核对，不把本技能的核对日期当作永久版本保证。
-
-## 2. 然后检查 Apple Container 是否安装
+## 2. 然后检查 Docker CLI、daemon 和 TUN
 
 ```bash
-command -v container
-test -x /usr/local/bin/container && /usr/local/bin/container --version
+command -v docker
+docker --version
+docker version
+docker info
+docker context show
+test -c /dev/net/tun
 ```
 
-如果在 PATH 中找到命令，执行：
+分别判断 CLI 缺失、daemon 未启动或不可达、socket 权限不足、Docker context 选错等情况。核实目标 daemon 所在主机和架构，挂载路径以该主机为准。已有可用安装就复用；启动服务或安装 Docker 须符合用户任务范围，不自动改 socket 权限、加用户组、重装或重启其他任务的服务。
 
-```bash
-container --version
-container system status
-container run --help
-container build --help
-```
+启动器需要 `--cap-add NET_ADMIN`、`--device /dev/net/tun:/dev/net/tun`、可写工作目录挂载和 VPN/Git 出站网络。不使用 `--privileged` 或 host 网络。rootless 或受限 daemon 可能无法提供所需设备和能力；应报告实际限制，不能仅凭宿主机 root 身份或 TUN 节点存在判断可用。
 
-分别处理以下情况：
-
-- **已安装并可用**：记录 CLI 和服务端版本，检查实际 CLI 是否提供 `--cap-add`、目录挂载及 `--entrypoint` 等所需参数，继续使用现有安装。
-- **已安装但不在 PATH**：核实 `/usr/local/bin/container`，在本次会话使用绝对路径或补充 PATH；不因 PATH 问题重复安装。
-- **服务未运行**：若用户授权部署或执行同步，可运行 `container system start`；启动前记录现有服务、容器和构建实例状态。
-- **命令被执行环境拒绝**：`Operation not permitted` 等错误可能来自 Agent 沙箱或本机服务访问权限。按当前工具机制处理必要权限，不把它直接判定为“未安装”或“服务损坏”。
-- **确实未安装或版本不兼容**：仅在用户任务包含环境准备时进行安装或适配。只读检查任务不包含安装授权。
-
-需要安装时，从 [官方 Releases](https://github.com/apple/container/releases) 选择与主机及项目兼容的正式 ARM64 安装包，记录版本和来源。安装前使用 `pkgutil --check-signature` 核验包签名；若发行版提供校验值，同时核对校验值。按当前环境的权限流程安装；管理员密码或必须由用户完成的系统交互交还用户处理，不索取密码文本。
-
-不自动卸载、重置或升级可用的 Container 安装，不停止其他任务的容器。
+若任务包含安装，按检测到的发行版采用 Docker 官方安装方式，验证版本；不套用其他发行版的包管理命令，也不为运行项目替换宿主机网络或 DNS 配置。
 
 ## 3. 确定项目路径和本次执行范围
 
 定位用户指定的项目目录。已有工作副本时，读取当前 `README.md`、`run-repos.sh --help`、`run-sync.sh --help`，以实际脚本参数为准；不覆盖已有配置或本地修改。后续所有 `./…` 项目脚本均在该项目根目录执行。
 
-如果用户要求从零部署且没有工作副本，在选定的新目录克隆公开项目。不要为了运行同步而更新或覆盖用户另一个正在使用的副本。
+如果用户要求从零部署且没有工作副本，使用 `git clone --branch linux https://github.com/chunyiw8080/codex-knowledge-update.git` 在选定的新目录克隆公开项目。不要为了运行同步而更新或覆盖用户另一个正在使用的副本。
 
 明确使用哪个配置别名、哪个 TXT、哪个本机仓库根目录；复用对话中已经给出的选择。`cn`、`jp` 只是配置别名，不能据名称猜测服务器，也不自动切换配置。
 
@@ -73,7 +54,7 @@ container build --help
 
 ## 4. 文件准备：先创建目录，再等待用户放入文件
 
-先确认宿主机的 Git、curl、Bash、OpenSSH（`ssh-keygen`）和 Python 3.9+ 可用。镜像使用原生 `linux/arm64`。
+先确认宿主机的 Git、curl、Bash、OpenSSH（`ssh-keygen`）和 Python 3.9+ 可用。镜像使用与目标 Docker 主机一致的原生 `linux/amd64` 或 `linux/arm64`。
 
 **先询问用户：“VPN 配置、凭据和仓库清单要保存在本机哪个目录？请提供绝对路径。”** 已明确给出专用目录时沿用，不重复询问，也不自行猜测。将用户确认的路径赋给 `WORK_DIR`；下文所有命令使用同一个值。项目源码目录与私有工作目录分开，可以使用项目中已忽略的 `.local/`。
 
@@ -162,22 +143,24 @@ https://git.example.com/team/build-tools main tools
 
 让用户从两种方式中选择，沿用已给出的偏好。预构建镜像可用并满足当前接口时，不要求用户在本地构建。
 
-**方式 A：直接拉取 CI 发布的 ARM64 镜像。** 镜像为 `ghcr.io/chunyiw8080/codex-knowledge-update`，无需启动本机 BuildKit：
+**方式 A：直接拉取 CI 发布的本机架构镜像。** 镜像为 `ghcr.io/chunyiw8080/codex-knowledge-update`，无需本地构建：
 
 ```bash
-VERSION=88a5fca7-arm64  # 格式示例；替换为实际 Actions 标签。
+VERSION=88a5fca7-arm64  # 格式示例；替换为 Actions 摘要中的实际标签。
 ./pull-image.sh "$VERSION"
 IMAGE_TAG="ghcr.io/chunyiw8080/codex-knowledge-update:$VERSION" \
   ./run-repos.sh --work-dir "$WORK_DIR" --profile cn
 ```
 
-拉取命令本身不启动容器或 VPN，第二条才同步。从 Actions 摘要取得真实的 `8位十六进制-arm64` 标签；前缀是镜像 manifest 实际 SHA-256 摘要的前八位，不是 Git 提交号或 Docker image ID。新版本统一使用 `<前缀>-<架构>`，不再发布无后缀标签或 `latest`。`linux` 分支发布 AMD64 和 ARM64，当前 Apple Container 分支选择 ARM64，也支持完整摘要固定。核对实际摘要、平台与镜像来源；GHCR 拒绝拉取时检查发布和可见性，需要时使用已授权的登录，不索要密码文本或擅自改为本地构建。
+拉取命令本身不启动容器或连接 VPN；第二条才同步。使用用户选择的配置，按 x86_64 主机选 `-amd64`、ARM64 主机选 `-arm64`，从 Actions 摘要取得真实标签；示例值仅用于说明格式。前缀是镜像 manifest 实际 SHA-256 摘要的前八位，不是 Git 提交号，也不是 Docker image ID。新发布统一使用 `<前缀>-<架构>`，不再发布无后缀标签或 `latest`。当前 `linux` 分支发布 `-amd64` 和 `-arm64`，`main` 保留 Apple Container 用法。需要严格固定内容时，使用完整 `镜像名@sha256:…`，并设置相同 `IMAGE_TAG`。
+
+记录实际摘要并核对其平台与 Docker 主机一致。构建和拉取默认使用宿主机架构，可用 `IMAGE_ARCH=amd64|arm64` 显式指定。GHCR 拉取被拒绝时核实发布状态和包可见性，需要时使用已授权的 registry 登录，不要求用户粘贴密码，也不擅自改为本地构建。
 
 **方式 B：本地构建。** 用户选择本地构建、修改了镜像内代码或需要离线自维护镜像时，运行 `./build.sh`，随后用默认本地标签 `codex-knowledge-update:debian13` 调用同步脚本。可复用满足要求的已有镜像时不重复构建。
 
 本地构建使用项目脚本的 HTTPS 软件源和公开 CA 引导，不为解决下载失败关闭 TLS 校验。构建中只运行离线测试，不用真实 VPN 或 Git 凭据验证镜像。CI 在 `main`（ARM64）或 `linux`（AMD64、ARM64）上完成测试后发布；PR 只测试、不发布。记录哪些检查已经执行，哪些仍待运行测试。
 
-允许启动目标容器时，确认脚本授予 `NET_ADMIN`。若需要单独诊断 TUN，使用不挂载凭据、会自动清理的临时测试容器，以 `--entrypoint` 覆盖应用入口，执行：
+允许启动目标容器时，确认 Docker 命令授予 `NET_ADMIN` 并映射 `/dev/net/tun`。若需要单独诊断 TUN，使用不挂载凭据、会自动清理的临时测试容器，以 `--entrypoint` 覆盖应用入口，执行：
 
 ```bash
 test -c /dev/net/tun
@@ -188,7 +171,7 @@ ip tuntap del dev tun-check mode tun
 
 这些命令在容器内执行。设备节点存在或内核版本号本身不能证明接口可创建；必须以实际创建结果判断。测试接口显示 `DOWN` 是未启用和未配置地址时的正常状态。
 
-`TUNSETIFF: Operation not permitted` 时，先检查创建容器时的 `--cap-add NET_ADMIN`；容器内 root 不会自动获得全部能力。不要默认授予 `ALL`，也不通过 sudo 或 chmod 假装补齐缺失的 capability。设备或驱动不可用时，先检查实际内核与设备暴露方式，不直接替换内核。
+`TUNSETIFF: Operation not permitted` 时，先检查创建容器时的 `--cap-add NET_ADMIN`、`--device /dev/net/tun:/dev/net/tun` 和 daemon 限制；容器内 root 不会自动获得全部能力。不要默认授予 `ALL`，也不通过 sudo 或 chmod 假装补齐缺失的 capability。设备或驱动不可用时，先检查实际内核与设备暴露方式，不直接替换内核。
 
 ## 7. 连接 VPN 并顺序更新清单中的仓库
 
@@ -218,11 +201,11 @@ OpenVPN 进程存在、VPN 端口可达或网页返回登录跳转，都不能�
 
 检查 `$WORK_DIR/output/repos/latest.json` 的整体状态和每项 `cloned`、`updated`、`unchanged`、`failed`。核对每个实际工作区的分支、HEAD 和本地改动状态；首次部署应验证首次克隆及后续更新这两条路径。
 
-确认本次临时同步容器已清理、VPN 不再运行。只恢复本次改变的服务状态；如果本次启动了原本停止的 BuildKit，确认没有其他构建使用它后才停止，不影响其他任务。
+确认本次临时同步容器已清理、VPN 不再运行。只恢复本次改变的服务状态；不停止其他任务正在使用的 Docker daemon 或构建器。
 
 向用户报告：
 
-- 实际 macOS、硬件架构和 Container 版本，以及完成的准备步骤。
+- 实际 Linux、硬件架构、Docker CLI / server 版本及 context，以及完成的准备步骤。
 - 使用的配置别名、清单位置和宿主机仓库目录；不披露密码或私钥。
 - 每个仓库的结果、分支和提交；失败项的证据与下一步条件。
 - 构建或镜像拉取、TUN、VPN、Git、宿主机持久化分别是否实测，不能把“构建或拉取成功”表述为“同步成功”。
@@ -237,7 +220,7 @@ OpenVPN 进程存在、VPN 端口可达或网页返回登录跳转，都不能�
 
 ## 参考
 
-- [项目说明与当前脚本参数](https://github.com/chunyiw8080/codex-knowledge-update)
-- [Apple Container 安装及系统要求](https://github.com/apple/container)
-- [Apple Container CLI 参考](https://github.com/apple/container/blob/main/docs/command-reference.md)
-- [Linux capability 配置](https://github.com/apple/container/blob/main/docs/runtime-configuration.md#control-linux-capabilities)
+- [Linux 分支与当前脚本参数](https://github.com/chunyiw8080/codex-knowledge-update/tree/linux)
+- [Docker Engine 安装](https://docs.docker.com/engine/install/)
+- [Docker 运行、capability 与设备](https://docs.docker.com/engine/containers/run/)
+- [Docker 多架构构建](https://docs.docker.com/build/building/multi-platform/)

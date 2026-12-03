@@ -1,5 +1,5 @@
 #!/bin/bash
-# Prepare the same credential-free build context for Apple Container and CI.
+# Prepare the same credential-free build context for Docker and CI.
 set -Eeuo pipefail
 umask 077
 base=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
