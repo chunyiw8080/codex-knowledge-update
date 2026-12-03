@@ -202,9 +202,9 @@ GitHub Actions 运行在原生 `ubuntu-24.04-arm`，构建目标仅为 Apple Sil
 ## 中英文 Agent Skill
 
 - [中文操作技能](skills/skill-cn.md)
-- [English agent skill](skills/skill-en.md)
+- [English agent skill](skills/SKILL.md)
 
-两个版本都从 macOS 版本、硬件架构和 Apple Container 安装检查开始，先询问文件保存位置、创建 `repos/`、等待用户准备文件并离线校验，再选择预构建镜像或本地构建。支持自动发现 `SKILL.md` 的 Agent，可选择一个语言版本放入其技能目录并重命名为 `SKILL.md`；也可直接让任何具备本机 CLI 能力的 Agent 阅读对应文件。
+两个版本都从 macOS 版本、硬件架构和 Apple Container 安装检查开始，先询问文件保存位置、创建 `repos/`、等待用户准备文件并离线校验，再选择预构建镜像或本地构建。英文版已采用标准文件名 `skills/SKILL.md`。支持自动发现 `SKILL.md` 的 Agent，可按其目录规范加载；如选择中文版，可在安装到 Agent 技能目录时将副本重命名为 `SKILL.md`。也可直接让任何具备本机 CLI 能力的 Agent 阅读对应文件。
 
 ## 用于定时任务
 

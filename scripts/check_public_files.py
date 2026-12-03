@@ -17,7 +17,7 @@ PUBLIC_FILES = {
     'scripts/check_public_files.py',
     '.github/workflows/build-image.yml', 'pull-image.sh',
     'scripts/prepare-build-context.sh', 'scripts/publish-image-tags.sh',
-    'tests/test_image_scripts.py', 'skills/skill-cn.md', 'skills/skill-en.md',
+    'tests/test_image_scripts.py', 'skills/skill-cn.md', 'skills/SKILL.md',
 }
 
 
